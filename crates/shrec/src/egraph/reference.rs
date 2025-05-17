@@ -1,15 +1,16 @@
-use std::{borrow::Cow, fmt, hash::Hash, mem};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt, mem,
+};
 
-use hashbrown::{HashMap, HashSet};
-
-use super::{prelude::*, ENode};
+use super::{prelude::*, trace, ClassNodes, EGraphTrace, ENode};
 use crate::{
     dot,
     union_find::{ClassId, NoNode, UnionFind, Unioned},
 };
 
 struct EClassData<F, C> {
-    parents: HashMap<ENode<F, C>, ClassId<C>>,
+    parents: BTreeMap<ENode<F, C>, ClassId<C>>,
 }
 
 impl<F: fmt::Debug, C> fmt::Debug for EClassData<F, C> {
@@ -29,18 +30,18 @@ impl<F, C> Clone for EClassData<F, C> {
     }
 }
 
-impl<F: Eq + Hash, C> EClassData<F, C> {
+impl<F: Ord, C> EClassData<F, C> {
     fn new() -> Self {
         Self {
-            parents: HashMap::new(),
+            parents: BTreeMap::new(),
         }
     }
 }
 
 pub struct EGraph<F, C> {
     uf: UnionFind<C>,
-    class_data: HashMap<ClassId<C>, EClassData<F, C>>,
-    node_classes: HashMap<ENode<F, C>, ClassId<C>>,
+    class_data: BTreeMap<ClassId<C>, EClassData<F, C>>,
+    node_classes: BTreeMap<ENode<F, C>, ClassId<C>>,
 }
 
 impl<F: fmt::Debug, C> fmt::Debug for EGraph<F, C> {
@@ -77,21 +78,20 @@ impl<F, C> EGraph<F, C> {
     pub fn new() -> Self {
         Self {
             uf: UnionFind::new(),
-            class_data: HashMap::new(),
-            node_classes: HashMap::new(),
+            class_data: BTreeMap::new(),
+            node_classes: BTreeMap::new(),
         }
     }
 }
 
-impl<F: Eq + Hash, C> EGraph<F, C> {
-    #[cfg(test)]
-    #[must_use]
-    pub(super) fn into_parts(self) -> super::EGraphParts<F, C> {
-        let Self {
+#[cfg(test)]
+impl<F: Ord, C> From<EGraph<F, C>> for super::EGraphParts<F, C> {
+    fn from(eg: EGraph<F, C>) -> Self {
+        let EGraph {
             uf,
             class_data,
             node_classes,
-        } = self;
+        } = eg;
 
         let class_refs = class_data
             .into_iter()
@@ -117,20 +117,7 @@ impl<F: Eq + Hash, C> EGraph<F, C> {
     }
 }
 
-impl<F: Eq + Hash, C> EGraph<F, C> {
-    #[must_use]
-    pub fn class_nodes(&self) -> HashMap<ClassId<C>, HashSet<&ENode<F, C>>> {
-        self.node_classes
-            .iter()
-            .fold(HashMap::new(), |mut m: HashMap<_, HashSet<_>>, (n, &c)| {
-                assert!(n.is_canonial(self).unwrap());
-                assert!(m.entry(self.uf.find(c).unwrap()).or_default().insert(n));
-                m
-            })
-    }
-}
-
-impl<F: Eq + Hash, C> EGraphCore for EGraph<F, C> {
+impl<F: Ord, C> EGraphCore for EGraph<F, C> {
     type Class = C;
     type FuncSymbol = F;
 
@@ -159,7 +146,7 @@ impl<F: Eq + Hash, C> EGraphCore for EGraph<F, C> {
     }
 }
 
-impl<F: Eq + Hash, C> EGraphRead for EGraph<F, C> {
+impl<F: Ord, C> EGraphRead for EGraph<F, C> {
     #[inline]
     fn find(&self, klass: ClassId<C>) -> Result<ClassId<C>, NoNode> { self.uf.find(klass) }
 
@@ -174,77 +161,107 @@ impl<F: Eq + Hash, C> EGraphRead for EGraph<F, C> {
     }
 
     #[must_use]
-    fn dot<'a, O: Fn(&F, ClassId<C>) -> Cow<'a, str>, E: Fn(&F, usize) -> Option<Cow<'a, str>>>(
-        &self,
-        fmt_op: O,
-        fmt_edge: E,
-    ) -> dot::Graph<'a> {
-        dot::Graph::egraph(self.class_nodes(), fmt_op, fmt_edge)
+    fn class_nodes(&self) -> ClassNodes<Self> {
+        self.node_classes.iter().fold(
+            BTreeMap::new(),
+            |mut m: BTreeMap<_, BTreeSet<_>>, (n, &c)| {
+                assert!(n.is_canonical(self).unwrap());
+                assert!(m.entry(self.uf.find(c).unwrap()).or_default().insert(n));
+                m
+            },
+        )
+    }
+
+    #[inline]
+    #[must_use]
+    fn dot<M: trace::dot::Formatter<Self::FuncSymbol>>(&self, f: M) -> dot::Graph<'static> {
+        trace::dot_graph(f, self.class_nodes())
     }
 }
 
-impl<F: Eq + Hash, C> EGraphWrite for EGraph<F, C> {
-    fn merge(&mut self, a: ClassId<C>, b: ClassId<C>) -> Result<Unioned<C>, NoNode> {
-        let ret = self.merge_impl(a, b, &mut self.uf.clone());
+impl<F: Ord, C> EGraphWrite for EGraph<F, C> {
+    fn merge_trace<T: EGraphTrace<F, C>>(
+        &mut self,
+        a: ClassId<C>,
+        b: ClassId<C>,
+        t: &mut T,
+    ) -> Result<Unioned<C>, NoNode> {
+        let ret = self.merge_impl(a, b, &mut self.uf.clone(), t);
         self.assert_invariants(true);
         ret
     }
 }
 
-impl<F: Eq + Hash, C> EGraph<F, C> {
-    fn merge_impl(
+impl<F: Ord, C> EGraph<F, C> {
+    #[inline]
+    fn trace<T: EGraphTrace<F, C>>(&self, t: &mut T) {
+        t.graph(|g| {
+            trace::snapshot_graph(g, {
+                self.node_classes.iter().fold(
+                    BTreeMap::new(),
+                    |mut m: BTreeMap<_, BTreeSet<_>>, (n, &c)| {
+                        assert!(m.entry(self.uf.find(c).unwrap()).or_default().insert(n));
+                        m
+                    },
+                )
+            });
+        });
+    }
+
+    fn merge_impl<T: EGraphTrace<F, C>>(
         &mut self,
         a: ClassId<C>,
         b: ClassId<C>,
         old_uf: &mut UnionFind<C>,
-        // i: &str,
+        t: &mut T,
     ) -> Result<Unioned<C>, NoNode> {
-        // println!("{i}[merge a = {a:?}, b = {b:?}]");
-        // println!("{i}    uf = {:?}", self.uf);
+        self.trace(t);
 
         old_uf.clone_from(&self.uf);
         let union = self.uf.union(a, b)?;
-        // println!("{i}    union = {union:?}");
         let Unioned { root, unioned } = union;
+        t.hl_class(root);
 
         if let Some(unioned) = unioned {
-            // println!("{i}    class_data = {:?}", self.class_data);
-            // println!("{i}    node_classes = {:?}", self.node_classes);
+            t.hl_class(unioned);
 
             let EClassData { parents } = self.class_data.remove(&unioned).unwrap();
-            // println!("{i}    parents = {parents:?}");
             let root_data = self.class_data.get_mut(&root).unwrap();
-            // println!("{i}    root_data = {root_data:?}");
 
             let mut to_merge = vec![];
-            let mut new_parents = HashMap::with_capacity(root_data.parents.len());
-            let mut new_nodes = HashMap::with_capacity(root_data.parents.len() + parents.len());
-            for (mut par, par_class) in parents.into_iter().chain(root_data.parents.drain()) {
-                // println!("{i}    [parent node = {par:?}, class = {par_class:?}]");
-                assert!(par.args().iter().any(|&c| c == unioned || c == root));
+            // let mut new_parents = HashMap::with_capacity(root_data.parents.len());
+            // let mut new_nodes = HashMap::with_capacity(root_data.parents.len() + parents.len());
+            let mut new_parents = BTreeMap::new();
+            let mut new_nodes = BTreeMap::new();
+            for (mut old_par, par_class) in
+                parents.into_iter().chain(mem::take(&mut root_data.parents))
+            {
+                use std::collections::btree_map::Entry;
 
-                // print!("{i}        canonicalize_old({par:?}) ");
-                par.canonicalize_classes(old_uf).unwrap();
-                // println!("-> {par:?}");
+                assert!(old_par.args().iter().any(|&c| c == unioned || c == root));
+                old_par.canonicalize_classes(old_uf).unwrap();
 
                 let par_class = self.uf.find(par_class).unwrap();
-                let old = self.node_classes.remove(&par);
+                let _old = self.node_classes.remove(&old_par);
 
-                // print!("{i}        canonicalize({par:?}) ");
-                par.canonicalize_classes(&self.uf).unwrap();
-                // println!("-> {par:?}");
+                old_par.canonicalize_classes(&self.uf).unwrap();
+                let new_par = old_par;
 
-                if let Some(old) = old {
-                    assert_eq!(self.uf.find(old).unwrap(), par_class);
-                } else {
-                    assert!(new_parents.contains_key(&par));
-                }
+                match new_parents.entry(new_par.clone()) {
+                    Entry::Occupied(mut o) => {
+                        let other_par_class = o.insert(par_class);
+                        to_merge.push((par_class, other_par_class));
 
-                if let Some(other_par_class) = new_parents.insert(par.clone(), par_class) {
-                    // println!("{i}        zip {par_class:?}, {other_par_class:?}");
-                    to_merge.push((par_class, other_par_class));
-                } else if let Some(other_node_class) = new_nodes.insert(par, par_class) {
-                    assert_eq!(self.uf.find(other_node_class).unwrap(), par_class);
+                        assert!(
+                            new_nodes.contains_key(&new_par)
+                                || self.node_classes.contains_key(&new_par)
+                        );
+                    },
+                    Entry::Vacant(v) => {
+                        v.insert(par_class);
+
+                        assert!(new_nodes.insert(new_par, par_class).is_none());
+                    },
                 }
             }
 
@@ -253,16 +270,17 @@ impl<F: Eq + Hash, C> EGraph<F, C> {
             self.node_classes.extend(new_nodes);
             assert_eq!(self.node_classes.len(), expected_len);
 
-            // println!("{i}    node_classes = {:?}", self.node_classes);
-            // println!("{i}--  to_merge = {to_merge:?}");
-
             self.assert_invariants(false);
 
+            self.trace(t);
+            t.hl_class(root);
+            t.hl_merges(to_merge.iter().copied());
+
             for (a, b) in to_merge {
-                self.merge_impl(a, b, old_uf).unwrap();
+                self.merge_impl(a, b, old_uf, t).unwrap();
             }
         } else {
-            // println!("{i}--  done");
+            t.pop_graph();
 
             self.assert_invariants(false);
         }
@@ -284,7 +302,7 @@ impl<F: Eq + Hash, C> EGraph<F, C> {
             assert_eq!(klass, self.uf.find(klass).unwrap());
 
             if merged {
-                let mut seen = HashMap::new();
+                let mut seen = BTreeMap::new();
                 for (par, &klass) in parents {
                     let canon = par.to_canonical(self).unwrap();
                     let klass = self.uf.find(klass).unwrap();
