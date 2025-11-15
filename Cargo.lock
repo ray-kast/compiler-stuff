@@ -217,22 +217,22 @@ dependencies = [
 
 [[package]]
 name = "anstyle-query"
-version = "1.1.4"
+version = "1.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9e231f6134f61b71076a3eab506c379d4f36122f2af15a9ff04415ea4c3339e2"
+checksum = "40c48f72fd53cd289104fc64099abca73db4166ad86ea0b4341abe65af83dadc"
 dependencies = [
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
 name = "anstyle-wincon"
-version = "3.0.10"
+version = "3.0.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3e0633414522a32ffaac8ac6cc8f748e090c5717661fddeea04219e2344f5f2a"
+checksum = "291e6a250ff86cd4a820112fb8898808a366d8f9f58ce16d1f538353ad55747d"
 dependencies = [
  "anstyle",
  "once_cell_polyfill",
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2779,7 +2779,6 @@ dependencies = [
 [[package]]
 name = "shibari"
 version = "0.0.0"
-source = "git+https://git.raykast.club/june/wi/#2ecb0417c68e0f0c1eddebba10ba8aa8bd4ccb20"
 dependencies = [
  "shibari-grammar",
  "shibari-macros",
@@ -2788,7 +2787,6 @@ dependencies = [
 [[package]]
 name = "shibari-grammar"
 version = "0.0.0"
-source = "git+https://git.raykast.club/june/wi/#2ecb0417c68e0f0c1eddebba10ba8aa8bd4ccb20"
 dependencies = [
  "hashbrown 0.16.0",
  "indexmap",
@@ -2799,7 +2797,6 @@ dependencies = [
 [[package]]
 name = "shibari-macros"
 version = "0.0.0"
-source = "git+https://git.raykast.club/june/wi/#2ecb0417c68e0f0c1eddebba10ba8aa8bd4ccb20"
 dependencies = [
  "hashbrown 0.16.0",
  "indexmap",
@@ -3004,9 +3001,9 @@ dependencies = [
 
 [[package]]
 name = "syn"
-version = "2.0.109"
+version = "2.0.110"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2f17c7e013e88258aa9543dcbe81aca68a667a9ac37cd69c9fbc07858bfe0e2f"
+checksum = "a99801b5bd34ede4cf3fc688c5919368fea4e4814a4664359503e6015b280aea"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -3864,7 +3861,6 @@ dependencies = [
 [[package]]
 name = "wi-core"
 version = "0.0.0"
-source = "git+https://git.raykast.club/june/wi/#2ecb0417c68e0f0c1eddebba10ba8aa8bd4ccb20"
 dependencies = [
  "derive-where",
  "keyboard-types",
@@ -3877,7 +3873,6 @@ dependencies = [
 [[package]]
 name = "wi-macros"
 version = "0.0.0"
-source = "git+https://git.raykast.club/june/wi/#2ecb0417c68e0f0c1eddebba10ba8aa8bd4ccb20"
 dependencies = [
  "indexmap",
  "proc-macro2",
@@ -3889,7 +3884,6 @@ dependencies = [
 [[package]]
 name = "wi-masonry"
 version = "0.0.0"
-source = "git+https://git.raykast.club/june/wi/#2ecb0417c68e0f0c1eddebba10ba8aa8bd4ccb20"
 dependencies = [
  "accesskit",
  "masonry",
@@ -3902,7 +3896,6 @@ dependencies = [
 [[package]]
 name = "wi-xilem"
 version = "0.0.0"
-source = "git+https://git.raykast.club/june/wi/#2ecb0417c68e0f0c1eddebba10ba8aa8bd4ccb20"
 dependencies = [
  "petgraph",
  "spin",

@@ -12,5 +12,5 @@ cranelift-frontend = "0.125.4"
 masonry = "0.4.0"
 mid-tools.workspace = true
 petgraph = "0.8.3"
-wi-xilem = { git = "https://git.raykast.club/june/wi/", version = "0.0.0" }
+wi-xilem.workspace = true
 xilem = "0.4.0"
