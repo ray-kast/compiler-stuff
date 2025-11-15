@@ -12,7 +12,7 @@ license = "AGPL-3.0-or-later"
 hashbrown = "0.16.0"
 proptest = "1.9.0"
 
-mid-tools = { version = "=0.1.0", path = "crates/mid-tools" }
+mid-tools = { version = "0.0.0", path = "crates/mid-tools" }
 
 [workspace.dependencies.clap]
 version = "4.5.51"
@@ -35,3 +35,7 @@ pedantic = { level = "warn", priority = -1 }
 style = { level = "deny", priority = -1 }
 suspicious = { level = "deny", priority = -1 }
 # cargo = { level = "warn", priority = -1 }
+
+[profile.release]
+lto = "thin"
+strip = true
