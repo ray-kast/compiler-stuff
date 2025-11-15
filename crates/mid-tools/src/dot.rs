@@ -51,7 +51,11 @@ impl<'a> Graph<'a> {
 
     attr!(label, "label");
 
-    attr!(penwidth, "penwidth");
+    attr!(fill_color, "fillcolor");
+
+    attr!(pen_color, "pencolor");
+
+    attr!(pen_width, "penwidth");
 
     #[must_use]
     #[inline]

@@ -526,7 +526,7 @@ impl<F: ?Sized, C: ?Sized, M: dot::Formatter<F>, G: FnMut(dot::Snapshot)> EGraph
             .unwrap()
             .graph
             .subgraph(format!("cluster_{}", root.id()))
-            .penwidth("4.0");
+            .pen_width("4.0");
     }
 
     #[inline]
@@ -540,6 +540,7 @@ impl<F: ?Sized, C: ?Sized, M: dot::Formatter<F>, G: FnMut(dot::Snapshot)> EGraph
         for (a, b) in it {
             let edge = graph.edge(format!("class_{}", a.id()), format!("class_{}", b.id()));
 
+            edge.color("red");
             edge.style("dashed");
             edge.constraint("false");
         }
