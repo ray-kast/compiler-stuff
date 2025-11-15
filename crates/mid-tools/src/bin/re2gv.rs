@@ -19,7 +19,7 @@ use std::io::{self, Read};
 
 use clap::Parser;
 use hashbrown::{HashMap, HashSet};
-use shrec::{
+use mid_tools::{
     egraph::{prelude::*, trace::dot::ClosureFormatter},
     re::{
         kleene::{
@@ -133,9 +133,9 @@ fn main() {
                 eg.dot(ClosureFormatter::new(
                     |n, f| f.write_fmt(format_args!("{n:?}")),
                     |n, i, f| match n {
-                        shrec::dfa::optimize::Op::Node { accept: _, edges } =>
+                        mid_tools::dfa::optimize::Op::Node { accept: _, edges } =>
                             f.write_fmt(format_args!("{:?}", edges.iter().nth(i).unwrap())),
-                        shrec::dfa::optimize::Op::Impostor(_) => Ok(()),
+                        mid_tools::dfa::optimize::Op::Impostor(_) => Ok(()),
                     }
                 )),
             ),

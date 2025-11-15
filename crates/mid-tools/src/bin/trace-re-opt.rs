@@ -11,7 +11,7 @@
 #![warn(clippy::pedantic, missing_docs)]
 
 use clap::Parser;
-use shrec::{
+use mid_tools::{
     dfa::optimize,
     egraph::{
         fast, reference,

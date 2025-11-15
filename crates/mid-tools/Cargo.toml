@@ -1,11 +1,11 @@
 [package]
-name = "shrec"
-description = "the Simple Human-readable Regular Expression Compiler"
-authors = ["raykast <me@june-s.net>"]
-version = "0.1.0"
-edition = "2024"
-license = "AGPL-3.0-or-later"
-repository = "https://github.com/ray-kast/the-q/"
+name = "mid-tools"
+description = "Abstract tools for compiler middle ends"
+version = "0.0.0"
+authors.workspace = true
+edition.workspace = true
+repository.workspace = true
+license.workspace = true
 
 [dependencies]
 clap.workspace = true
@@ -22,3 +22,6 @@ proptest.workspace = true
 [features]
 proptest = ["dep:proptest"]
 test = []
+
+[lints]
+workspace = true

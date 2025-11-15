@@ -1,49 +1,37 @@
 [workspace]
 members = ["crates/*"]
-exclude = ["fuzz"]
 resolver = "2"
 
+[workspace.package]
+authors = ["raykast <me@june-s.net>"]
+edition = "2024"
+repository = "https://github.com/ray-kast/wi"
+license = "AGPL-3.0-or-later"
+
 [workspace.dependencies]
-futures-util = "0.3.31"
 hashbrown = "0.16.0"
 proptest = "1.9.0"
 
-base64k = { version = "=0.1.0", path = "crates/base64k" }
-jpeggr = { version = "=0.1.0", path = "crates/jpeggr" }
-paracord = { version = "=0.1.0", path = "crates/paracord" }
-qcore = { version = "=0.1.0", path = "crates/qcore" }
-qmacros = { version = "=0.1.0", path = "crates/qmacros" }
-shrec = { version = "=0.1.0", path = "crates/shrec" }
+mid-tools = { version = "=0.1.0", path = "crates/mid-tools" }
 
 [workspace.dependencies.clap]
 version = "4.5.51"
 features = ["env", "cargo", "derive", "wrap_help"]
 
-[workspace.dependencies.serenity]
-version = "0.12.4"
-default-features = false
-features = [
-  "parking_lot",
-  "client",
-  "builder",
-  "cache",
-  "chrono",
-  "gateway",
-  "model",
-  "http",
-  "utils",
-  "rustls_backend",
-  "voice_model",
-  "voice",
-]
+[workspace.lints.rust]
+missing_debug_implementations = "deny"
+missing_copy_implementations = "deny"
+# missing_docs = "warn"
 
-[profile.opt-with-debug-info]
-inherits = "release"
-debug = 2
-debug-assertions = false
-incremental = true
+[workspace.lints.rustdoc]
+broken_intra_doc_links = "deny"
 
-[profile.docker]
-inherits = "release"
-lto = "thin"
-strip = "symbols"
+[workspace.lints.clippy]
+clone_on_ref_ptr = "deny"
+disallowed_methods = "deny"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+pedantic = { level = "warn", priority = -1 }
+style = { level = "deny", priority = -1 }
+suspicious = { level = "deny", priority = -1 }
+# cargo = { level = "warn", priority = -1 }
