@@ -1,0 +1,14 @@
+[package]
+name = "fuzz-mid-tools"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+afl = "0.17.0"
+arbitrary = { version = "1.4.2", features = ["derive"] }
+foldhash = "0.2.0"
+mid-tools = { version = "0.0.0", path = "../../crates/mid-tools", features = ["test"] }
+
+[features]
+trace = []
