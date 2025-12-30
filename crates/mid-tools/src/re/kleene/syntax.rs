@@ -73,6 +73,9 @@ pub enum ParseError<'a> {
     #[error("Unterminated character class")]
     ClassUnclosed(&'a str),
 
+    #[error("Unfinished escape sequence")]
+    TrailingEscape(&'a str),
+
     #[error("Trailing characters inside backticks: {0:?}")]
     BacktickTrail(&'a str),
     #[error("Unclosed regular expression at {0:?}")]
@@ -444,29 +447,72 @@ impl ClassState {
 }
 
 #[derive(Debug)]
-struct ReState<'a>(Slice, ReStack<'a>, Option<ClassState>);
+struct ReState<'a> {
+    slice: Slice,
+    stack: ReStack<'a>,
+    escape: bool,
+    class: Option<ClassState>,
+}
 
 impl<'a> ReState<'a> {
-    const fn new(i: usize) -> Self { Self(Slice(i..i), ReStack::EMPTY, None) }
+    const fn new(i: usize) -> Self {
+        Self {
+            slice: Slice(i..i),
+            stack: ReStack::EMPTY,
+            escape: false,
+            class: None,
+        }
+    }
 
     fn shift_idx(self, i: usize) -> Self {
-        let Self(slice, stack, class) = self;
-        Self(slice.push_end(i), stack.shift_idx(i), class)
+        let Self {
+            slice,
+            stack,
+            escape,
+            class,
+        } = self;
+        Self {
+            slice: slice.push_end(i),
+            stack: stack.shift_idx(i),
+            escape,
+            class,
+        }
     }
 
     fn shift_op(self, s: &'a str, i: usize, op: ReOp, res: &mut ParseResult<'a>) -> Self {
-        let Self(slice, stack, class) = self;
-        Self(slice.push_end(i), stack.shift_op(s, i, op, res), class)
+        let Self {
+            slice,
+            stack,
+            escape,
+            class,
+        } = self;
+        Self {
+            slice: slice.push_end(i),
+            stack: stack.shift_op(s, i, op, res),
+            escape,
+            class,
+        }
     }
 
     fn set_class(self, i: usize, class: Option<ClassState>) -> Self {
-        let Self(_, stack, _) = self;
-        Self(Slice(i..i), stack, class)
+        let Self {
+            slice: _,
+            stack,
+            escape,
+            class: _,
+        } = self;
+        Self {
+            slice: Slice(i..i),
+            stack,
+            escape,
+            class,
+        }
     }
 
     fn shift(mut self, s: &'a str, i: usize, c: char, res: &mut ParseResult<'a>) -> Self {
-        match self.2 {
+        match self.class {
             None => match c {
+                _ if mem::replace(&mut self.escape, false) => self.shift_idx(i),
                 '|' => self.shift_op(s, i, ReOp::Pipe, res),
                 '*' => self.shift_op(s, i, ReOp::Unop(Unop::Star), res),
                 '+' => self.shift_op(s, i, ReOp::Unop(Unop::Plus), res),
@@ -477,10 +523,15 @@ impl<'a> ReState<'a> {
                 '[' => self
                     .shift_op(s, i, ReOp::ClassHint, res)
                     .set_class(i, Some(ClassState::new(i))),
+                '\\' => Self {
+                    escape: true,
+                    ..self
+                },
                 _ => self.shift_idx(i),
             },
             Some(ref mut l) => 'state: {
                 match c {
+                    c if mem::replace(&mut self.escape, false) => l.shift_char(Some(c)),
                     '-' => l.shift_range(s, res),
                     '^' => l.shift_inv(s, res),
                     ']' => {
@@ -492,6 +543,12 @@ impl<'a> ReState<'a> {
                             res,
                         );
                     },
+                    '\\' => {
+                        break 'state Self {
+                            escape: true,
+                            ..self
+                        };
+                    },
                     c => l.shift_char(Some(c)),
                 }
 
@@ -501,7 +558,17 @@ impl<'a> ReState<'a> {
     }
 
     fn finish(self, s: &'a str, i: usize) -> Result<Regex<'a>, ParseError<'a>> {
-        let Self(mut slice, stack, class) = self;
+        let Self {
+            mut slice,
+            stack,
+            escape,
+            class,
+        } = self;
+
+        if escape {
+            return Err(ParseError::TrailingEscape(s));
+        }
+
         if let Some(class) = class {
             return Err(ParseError::ClassUnclosed(&s[class.start..]));
         }
@@ -592,7 +659,7 @@ pub fn scan_any(s: &str) -> ParseResult<'_> {
     match state {
         State::Message | State::Start(_) | State::TickFinishBlank => (),
         State::Re(_, t) | State::TickFinish(t, _) => {
-            push_err(&mut res, ParseError::Unclosed(t.0.get(s)));
+            push_err(&mut res, ParseError::Unclosed(t.slice.get(s)));
         },
         State::TickTrail(t) => push_err(&mut res, tick_trail_err(t.get(s))),
         State::Poison => unreachable!("Lexer finished in poisoned state!"),
