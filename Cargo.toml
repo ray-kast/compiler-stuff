@@ -13,7 +13,7 @@ license = "AGPL-3.0-or-later"
 hashbrown = "0.16.0"
 proptest = "1.9.0"
 
-wi-xilem = { path = "../wi/crates/wi-xilem", version = "0.0.0" }
+wi-xilem = { version = "0.0.0", git = "https://github.com/ray-kast/wi", rev = "d68d43c6bb" }
 
 mid-tools = { version = "0.0.0", path = "crates/mid-tools" }
 

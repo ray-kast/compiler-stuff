@@ -1,6 +1,11 @@
+use std::borrow::Cow;
+
 use masonry::kurbo::Point;
 use wi_xilem::{
-    graph::{Checked, Edge, Graph, NodeStyle, Port},
+    graph::{
+        Checked, Edge, Graph, Label, Port, Ports, SmallStyle, StyleKind, WidgetLabel, WidgetNode,
+        WidgetStyle,
+    },
     view::{graph_editor, graph_editor_modals},
 };
 use xilem::{
@@ -18,24 +23,6 @@ enum NodeKind {
 }
 
 impl NodeKind {
-    fn inputs(self) -> &'static [&'static str] {
-        match self {
-            Self::Add => &["lhs", "rhs"],
-            Self::Sub => &["lhs", "rhs"],
-            Self::Zero => &[],
-            Self::One => &[],
-        }
-    }
-
-    fn outputs(self) -> &'static [&'static str] {
-        match self {
-            Self::Add => &["sum"],
-            Self::Sub => &["diff"],
-            Self::Zero => &["val"],
-            Self::One => &["val"],
-        }
-    }
-
     fn name(self) -> &'static str {
         match self {
             Self::Add => "+",
@@ -45,10 +32,62 @@ impl NodeKind {
         }
     }
 
-    fn style(self) -> NodeStyle {
+    fn style(self) -> StyleKind<'static, (), (), ()> {
+        let label = Label {
+            content: Some(
+                match self {
+                    NodeKind::Add => "+",
+                    NodeKind::Sub => "-",
+                    NodeKind::Zero => "0",
+                    NodeKind::One => "1",
+                }
+                .into(),
+            ),
+            icon: None,
+        };
+
         match self {
-            Self::Add | Self::Sub => NodeStyle::Medium,
-            Self::Zero | Self::One => NodeStyle::Small,
+            Self::Add | Self::Sub => StyleKind::Small(SmallStyle {
+                label,
+                in_ports: Ports::Slice(
+                    const {
+                        &[
+                            Port {
+                                name: Cow::Borrowed("a"),
+                                description: Cow::Borrowed(""),
+                                shape: (),
+                                label: (),
+                            },
+                            Port {
+                                name: Cow::Borrowed("b"),
+                                description: Cow::Borrowed(""),
+                                shape: (),
+                                label: (),
+                            },
+                        ]
+                    },
+                ),
+                out_ports: Ports::Slice(
+                    const {
+                        &[Port {
+                            name: Cow::Borrowed("result"),
+                            description: Cow::Borrowed(""),
+                            shape: (),
+                            label: (),
+                        }]
+                    },
+                ),
+            }),
+            Self::Zero | Self::One => StyleKind::Widget(WidgetStyle {
+                in_port: None,
+                out_port: Some(Port {
+                    name: label.content.as_ref().unwrap().clone(),
+                    description: "".into(),
+                    shape: (),
+                    label: (),
+                }),
+                label: WidgetLabel::Label(label),
+            }),
         }
     }
 }
@@ -62,50 +101,17 @@ struct Node {
 impl wi_xilem::graph::Node for Node {
     type Icon = ();
     type PortShape = ();
+    type Position = Point;
     type Prototype = NodeKind;
     type Widget = ();
 
     fn create(kind: Self::Prototype, position: Point) -> Self { Self { position, kind } }
 
     #[inline]
-    fn in_arity(&self) -> u16 {
-        self.kind
-            .inputs()
-            .len()
-            .try_into()
-            .unwrap_or_else(|_| unreachable!())
-    }
-
-    #[inline]
-    fn out_arity(&self) -> u16 {
-        self.kind
-            .outputs()
-            .len()
-            .try_into()
-            .unwrap_or_else(|_| unreachable!())
-    }
-
-    #[inline]
-    fn in_port(
-        &self,
-        index: u16,
-    ) -> Port<'_, Self::PortShape, wi_xilem::graph::InputLabel<'_, Self::Widget>> {
-        Port {
-            name: self.kind.inputs()[usize::from(index)].into(),
-            ..Port::default()
-        }
-    }
-
-    #[inline]
-    fn out_port(&self, index: u16) -> Port<'_, Self::PortShape, wi_xilem::graph::OutputLabel<'_>> {
-        Port {
-            name: self.kind.outputs()[usize::from(index)].into(),
-            ..Port::default()
-        }
-    }
-
-    #[inline]
     fn name(&self) -> std::borrow::Cow<'_, str> { self.kind.name().into() }
+
+    #[inline]
+    fn description(&self) -> std::borrow::Cow<'_, str> { todo!() }
 
     #[inline]
     fn position(&self) -> Point { self.position }
@@ -114,8 +120,12 @@ impl wi_xilem::graph::Node for Node {
     fn position_mut(&mut self) -> Option<&mut Point> { Some(&mut self.position) }
 
     #[inline]
-    fn style(&self) -> NodeStyle { self.kind.style() }
+    fn style(&self) -> StyleKind<'_, Self::Icon, Self::PortShape, Self::Widget> {
+        self.kind.style()
+    }
 }
+
+impl WidgetNode for Node {}
 
 struct State {
     graph: Checked<Graph<Node>>,
