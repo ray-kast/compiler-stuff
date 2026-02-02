@@ -143,7 +143,7 @@ impl<I: Copy + Ord, T, E> Dfa<&I, T, E> {
     }
 }
 
-impl<I: Clone + Ord + Hash + Succ, T: Clone + Ord + Hash, E: Clone + Ord + Hash> Dfa<I, T, E> {
+impl<I: Clone + Ord + Hash + Succ, T: Clone + Eq + Hash, E: Clone + Eq + Hash> Dfa<I, T, E> {
     #[must_use]
     pub fn optimize(&self) -> optimize::Output<I, T, E> { optimize::run_default(self) }
 }

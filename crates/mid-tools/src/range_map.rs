@@ -10,13 +10,8 @@ impl<K: fmt::Debug, V: fmt::Debug> fmt::Debug for RangeMap<K, V> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.0
             .partitions()
-            .fold(&mut f.debug_map(), |d, (k, v)| {
-                if let Some(v) = v {
-                    d.entry(&k, v)
-                } else {
-                    d
-                }
-            })
+            .filter_map(|(k, v)| v.as_ref().map(|v| (k, v)))
+            .fold(&mut f.debug_map(), |d, (k, v)| d.entry(&k, v))
             .finish()
     }
 }

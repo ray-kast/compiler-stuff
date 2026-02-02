@@ -3,15 +3,12 @@ use std::{collections::BTreeMap, fmt, hash::Hash};
 use super::Dfa;
 use crate::{
     dfa::{collect_state_keys, collect_states, State, DFA_START},
-    egraph::{self, prelude::*, trace::dot, EGraphTrace, ENode},
+    egraph::{self, prelude::*, trace::dot, EClass, EGraphTrace, ENode},
     free::Succ,
     partition_map::Partition,
-    union_find::ClassId,
 };
 
-// NOTE: Ord is not exactly mathematically sound here, but in this case I need
-// it to make this insertable into BTreeMaps
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Op<I, T, E> {
     Node {
         accept: T,
@@ -38,17 +35,17 @@ impl<I: fmt::Debug, T: fmt::Debug, E: fmt::Debug> dot::Format for Op<I, T, E> {
     }
 }
 
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Node;
 
-pub type Graph<I, T, E> = egraph::fast::EGraph<Op<I, T, E>, Node>;
-pub type Output<I, T, E, G = Graph<I, T, E>> = (Dfa<I, T, E>, G, Vec<ClassId<Node>>);
+pub type Graph<I, T, E> = egraph::EGraph<Op<I, T, E>, Node>;
+pub type Output<I, T, E, G = Graph<I, T, E>> = (Dfa<I, T, E>, G, Vec<EClass<Node>>);
 
 #[inline]
 pub(super) fn run_default<
     I: Clone + Ord + Hash + Succ,
-    T: Clone + Ord + Hash,
-    E: Clone + Ord + Hash,
+    T: Clone + Eq + Hash,
+    E: Clone + Eq + Hash,
 >(
     dfa: &Dfa<I, T, E>,
 ) -> Output<I, T, E> {
@@ -57,8 +54,8 @@ pub(super) fn run_default<
 
 pub fn run<
     I: Clone + Ord + Hash + Succ,
-    T: Clone + Ord + Hash,
-    E: Clone + Ord,
+    T: Clone + Eq + Hash,
+    E: Clone + Eq + Hash,
     G: EGraphUpgradeTrace<FuncSymbol = Op<I, T, E>, Class = Node>,
     R: EGraphTrace<Op<I, T, E>, Node>,
 >(
@@ -98,22 +95,21 @@ pub fn run<
             Command::Add(n) => {
                 let State(ref edges, ref accept) = dfa.0[n];
                 let enode = ENode::new(
-                    Op::Node {
+                    eg.atomize(Op::Node {
                         accept: accept.clone(),
                         edges: edges
                             .ranges()
                             .map(|(k, (e, _))| (k.to_owned(), e.clone()))
                             .collect(),
-                    }
-                    .into(),
+                    }),
                     edges
                         .values()
                         .cloned()
                         .map(|(_, n)| {
                             classes[&n].unwrap_or_else(|| {
                                 *impostors.entry(n).or_insert_with(|| {
-                                    eg.add(ENode::new(Op::Impostor(n).into(), [].into()))
-                                        .unwrap()
+                                    let op = eg.atomize(Op::Impostor(n));
+                                    eg.add(ENode::new(op, [].into())).unwrap()
                                 })
                             })
                         })
@@ -143,11 +139,11 @@ pub fn run<
     let (states, state_classes) = collect_states(
         &state_ids,
         eg.class_nodes().into_iter().map(|(s, mut n)| {
-            n.retain(|n| !matches!(n.op(), Op::Impostor(_)));
+            n.retain(|n| !matches!(eg.get_op(n.op()), Some(Op::Impostor(_))));
             assert!(n.len() == 1);
 
             let node = &n.into_iter().next().unwrap();
-            let Op::Node { accept, edges } = node.op() else {
+            let Some(Op::Node { accept, edges }) = eg.get_op(node.op()) else {
                 unreachable!();
             };
             let args = node.args();
@@ -182,7 +178,11 @@ mod test {
 
     use super::EGraphUpgrade;
     use crate::{
-        egraph::{self, congr, fast, reference, test_tools::EGraphParts},
+        egraph::{
+            self,
+            graph::{congr, fast, reference},
+            test_tools::EGraphParts,
+        },
         free::Succ,
         range_map::RangeMap,
         re::kleene,
@@ -208,8 +208,8 @@ mod test {
     fn run<
         G: EGraphUpgrade<FuncSymbol = super::Op<I, T, E>, Class = super::Node>,
         I: Clone + Ord + Hash + Succ + fmt::Debug,
-        T: Clone + Ord + Hash + fmt::Debug,
-        E: Clone + Ord,
+        T: Clone + Eq + Hash + fmt::Debug,
+        E: Clone + Eq + Hash,
     >(
         dfa: &super::Dfa<I, T, E>,
         egraph: G,
@@ -218,7 +218,7 @@ mod test {
     }
 
     #[expect(clippy::type_complexity, reason = "chill out man, it's a test helper")]
-    fn run_ref<I: Clone + Ord + Hash + Succ, T: Clone + Ord + Hash, E: Clone + Ord + Hash>(
+    fn run_ref<I: Clone + Ord + Hash + Succ, T: Clone + Eq + Hash, E: Clone + Eq + Hash>(
         dfa: &super::Dfa<I, T, E>,
     ) -> super::Output<I, T, E, reference::EGraph<super::Op<I, T, E>, super::Node>> {
         super::run(dfa, reference::EGraph::default(), &mut ())
@@ -226,8 +226,8 @@ mod test {
 
     fn assert_equiv<
         I: fmt::Debug + Clone + Ord,
-        T: fmt::Debug + Clone + Ord,
-        E: fmt::Debug + Clone + Ord,
+        T: fmt::Debug + Clone + Eq,
+        E: fmt::Debug + Clone + Eq,
         L: Into<EGraphParts<super::Op<I, T, E>, super::Node>>,
         R: Into<EGraphParts<super::Op<I, T, E>, super::Node>>,
     >(

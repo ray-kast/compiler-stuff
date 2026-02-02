@@ -56,8 +56,9 @@ usage() {
 }
 
 main::usage() {
+  USAGE_CMD=''
   usage '<command> [args...]
-Valid commands: clean, fuzz, seed, run'
+Valid commands: clean, fuzz, seed'
 }
 
 main() {

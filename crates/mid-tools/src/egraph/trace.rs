@@ -2,19 +2,20 @@ use std::{fmt, hash::Hash};
 
 use hashbrown::HashMap;
 
-use super::ENode;
-use crate::union_find::ClassId;
+use super::{EClass, ENode, ENodeOp};
+
+// TODO: the nomenclature in this file Sucks
 
 pub trait EGraphTrace<F: ?Sized, C: ?Sized> {
     type Graph: SnapshotEGraph<F, C>;
 
     fn graph<G: FnOnce(&mut Self::Graph)>(&mut self, f: G);
 
-    fn hl_class(&mut self, root: ClassId<C>);
+    fn hl_class(&mut self, root: EClass<C>);
 
-    fn hl_classes<I: IntoIterator<Item = ClassId<C>>>(&mut self, it: I);
+    fn hl_classes<I: IntoIterator<Item = EClass<C>>>(&mut self, it: I);
 
-    fn hl_merges<I: IntoIterator<Item = (ClassId<C>, ClassId<C>)>>(&mut self, it: I);
+    fn hl_merges<I: IntoIterator<Item = (EClass<C>, EClass<C>)>>(&mut self, it: I);
 }
 
 impl<T: EGraphTrace<F, C>, F, C> EGraphTrace<F, C> for &mut T {
@@ -24,43 +25,47 @@ impl<T: EGraphTrace<F, C>, F, C> EGraphTrace<F, C> for &mut T {
     fn graph<G: FnOnce(&mut Self::Graph)>(&mut self, f: G) { T::graph(self, f) }
 
     #[inline]
-    fn hl_class(&mut self, root: ClassId<C>) { T::hl_class(self, root) }
+    fn hl_class(&mut self, root: EClass<C>) { T::hl_class(self, root) }
 
     #[inline]
-    fn hl_classes<I: IntoIterator<Item = ClassId<C>>>(&mut self, it: I) { T::hl_classes(self, it) }
+    fn hl_classes<I: IntoIterator<Item = EClass<C>>>(&mut self, it: I) { T::hl_classes(self, it) }
 
     #[inline]
-    fn hl_merges<I: IntoIterator<Item = (ClassId<C>, ClassId<C>)>>(&mut self, it: I) {
+    fn hl_merges<I: IntoIterator<Item = (EClass<C>, EClass<C>)>>(&mut self, it: I) {
         T::hl_merges(self, it);
     }
 }
 
 pub trait SnapshotEGraph<F: ?Sized, C: ?Sized> {
-    type UnionFind<'a>: SnapshotUnionFind<GraphClassId = Self::ClassId, NodeId = Self::NodeId>
+    type UnionFind<'a>: SnapshotUnionFind<GraphEClassId = Self::EClassId, NodeId = Self::NodeId>
     where Self: 'a;
     type EquivClass<'a>: SnapshotEquivClass<
         F,
         C,
-        Id = Self::ClassId,
+        Id = Self::EClassId,
         Node: SnapshotNode<Id = Self::NodeId>,
     >
     where Self: 'a;
-    type ClassId: Clone;
+    type EClassId: Clone;
     type NodeId: Clone;
 
     fn union_find(&mut self, name: &'static str) -> Self::UnionFind<'_>;
 
-    fn equiv_class(&mut self, root: ClassId<C>) -> Self::EquivClass<'_>;
+    fn equiv_class(&mut self, root: EClass<C>) -> Self::EquivClass<'_>;
 
-    fn edge(&mut self, node: &Self::NodeId, class: &Self::ClassId, op: &F, arg_idx: usize);
+    fn edge(&mut self, node: &Self::NodeId, class: &Self::EClassId, op: &F, arg_idx: usize);
 
     fn parent_edge(
         &mut self,
-        class: &Self::ClassId,
+        class: &Self::EClassId,
         parent: &Self::NodeId,
-        parent_class: Option<&Self::ClassId>,
+        parent_class: Option<&Self::EClassId>,
         label: Option<&str>,
     );
+}
+
+pub trait ReifyOp<F: ?Sized> {
+    fn reify(&self, op: ENodeOp<F>) -> &F;
 }
 
 pub trait SnapshotEquivClass<F: ?Sized, C: ?Sized> {
@@ -69,7 +74,7 @@ pub trait SnapshotEquivClass<F: ?Sized, C: ?Sized> {
 
     fn id(&self) -> &Self::Id;
 
-    fn node(&mut self, node: &ENode<F, C>) -> Self::Node;
+    fn node<R: ReifyOp<F>>(&mut self, ops: &R, node: &ENode<F, C>) -> Self::Node;
 }
 
 pub trait SnapshotNode {
@@ -80,7 +85,7 @@ pub trait SnapshotNode {
 
 pub trait SnapshotUnionFind {
     type Class: SnapshotUfClass<Id = Self::ClassId>;
-    type GraphClassId: Clone;
+    type GraphEClassId: Clone;
     type ClassId: Clone;
     type NodeId: Clone;
 
@@ -88,7 +93,7 @@ pub trait SnapshotUnionFind {
 
     fn parent(&mut self, class: &Self::ClassId, parent: &Self::ClassId);
 
-    fn link_from_graph_class(&mut self, from: &Self::GraphClassId, to: &Self::ClassId);
+    fn link_from_graph_class(&mut self, from: &Self::GraphEClassId, to: &Self::ClassId);
 
     fn link_to_node(&mut self, class: &Self::ClassId, node: &Self::NodeId);
 }
@@ -106,17 +111,17 @@ impl<F: ?Sized, C: ?Sized> EGraphTrace<F, C> for () {
     fn graph<G: FnOnce(&mut Self::Graph)>(&mut self, _: G) {}
 
     #[inline]
-    fn hl_class(&mut self, _: ClassId<C>) {}
+    fn hl_class(&mut self, _: EClass<C>) {}
 
     #[inline]
-    fn hl_classes<I: IntoIterator<Item = ClassId<C>>>(&mut self, _: I) {}
+    fn hl_classes<I: IntoIterator<Item = EClass<C>>>(&mut self, _: I) {}
 
     #[inline]
-    fn hl_merges<I: IntoIterator<Item = (ClassId<C>, ClassId<C>)>>(&mut self, _: I) {}
+    fn hl_merges<I: IntoIterator<Item = (EClass<C>, EClass<C>)>>(&mut self, _: I) {}
 }
 
 impl<F: ?Sized, C: ?Sized> SnapshotEGraph<F, C> for () {
-    type ClassId = ();
+    type EClassId = ();
     type EquivClass<'a> = ();
     type NodeId = ();
     type UnionFind<'a> = ();
@@ -125,17 +130,17 @@ impl<F: ?Sized, C: ?Sized> SnapshotEGraph<F, C> for () {
     fn union_find(&mut self, _: &str) -> Self::UnionFind<'_> {}
 
     #[inline]
-    fn equiv_class(&mut self, _: ClassId<C>) -> Self::EquivClass<'_> {}
+    fn equiv_class(&mut self, _: EClass<C>) -> Self::EquivClass<'_> {}
 
     #[inline]
-    fn edge(&mut self, (): &Self::NodeId, (): &Self::ClassId, _: &F, _: usize) {}
+    fn edge(&mut self, (): &Self::NodeId, (): &Self::EClassId, _: &F, _: usize) {}
 
     #[inline]
     fn parent_edge(
         &mut self,
-        (): &Self::ClassId,
+        (): &Self::EClassId,
         (): &Self::NodeId,
-        parent_class: Option<&Self::ClassId>,
+        parent_class: Option<&Self::EClassId>,
         _: Option<&str>,
     ) {
         let () = parent_class.unwrap_or(&());
@@ -150,7 +155,7 @@ impl<F: ?Sized, C: ?Sized> SnapshotEquivClass<F, C> for () {
     fn id(&self) -> &Self::Id { self }
 
     #[inline]
-    fn node(&mut self, _: &ENode<F, C>) -> Self::Node {}
+    fn node<R: ReifyOp<F>>(&mut self, _: &R, _: &ENode<F, C>) -> Self::Node {}
 }
 
 impl SnapshotNode for () {
@@ -163,7 +168,7 @@ impl SnapshotNode for () {
 impl SnapshotUnionFind for () {
     type Class = ();
     type ClassId = ();
-    type GraphClassId = ();
+    type GraphEClassId = ();
     type NodeId = ();
 
     #[inline]
@@ -173,7 +178,7 @@ impl SnapshotUnionFind for () {
     fn parent(&mut self, (): &Self::ClassId, (): &Self::ClassId) {}
 
     #[inline]
-    fn link_from_graph_class(&mut self, (): &Self::GraphClassId, (): &Self::ClassId) {}
+    fn link_from_graph_class(&mut self, (): &Self::GraphEClassId, (): &Self::ClassId) {}
 
     #[inline]
     fn link_to_node(&mut self, (): &Self::ClassId, (): &Self::NodeId) {}
@@ -189,14 +194,14 @@ impl SnapshotUfClass for () {
 pub mod dot {
     use std::{borrow::Cow, fmt, marker::PhantomData};
 
+    use derive_where::derive_where;
+
     use super::{
-        SnapshotEGraph, SnapshotEquivClass, SnapshotNode, SnapshotUfClass, SnapshotUnionFind,
+        super::{EClass, ENode},
+        ReifyOp, SnapshotEGraph, SnapshotEquivClass, SnapshotNode, SnapshotUfClass,
+        SnapshotUnionFind,
     };
-    use crate::{
-        dot::{Graph as DotGraph, GraphType},
-        egraph::ENode,
-        union_find::ClassId,
-    };
+    use crate::dot::{Graph as DotGraph, GraphType};
 
     pub trait Formatter<F: ?Sized>: Copy {
         fn fmt_node(&self, op: &F, f: &mut fmt::Formatter) -> fmt::Result;
@@ -234,22 +239,8 @@ pub mod dot {
         }
     }
 
+    #[derive_where(Debug, Clone, Copy; N, E)]
     pub struct ClosureFormatter<F, N, E>(N, E, PhantomData<fn(&F)>);
-
-    impl<F, N: fmt::Debug, E: fmt::Debug> fmt::Debug for ClosureFormatter<F, N, E> {
-        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-            f.debug_tuple("ClosureFormatter")
-                .field(&self.0)
-                .field(&self.1)
-                .finish()
-        }
-    }
-
-    impl<F, N: Clone, E: Clone> Clone for ClosureFormatter<F, N, E> {
-        fn clone(&self) -> Self { Self(self.0.clone(), self.1.clone(), PhantomData) }
-    }
-
-    impl<F, N: Copy, E: Copy> Copy for ClosureFormatter<F, N, E> {}
 
     impl<
             F,
@@ -302,7 +293,7 @@ pub mod dot {
     }
 
     impl<F: ?Sized, C: ?Sized, M: Formatter<F>> SnapshotEGraph<F, C> for Graph<M> {
-        type ClassId = Cow<'static, str>;
+        type EClassId = Cow<'static, str>;
         type EquivClass<'a>
             = EquivClass<'a, M>
         where M: 'a;
@@ -320,12 +311,12 @@ pub mod dot {
             UnionFind(id, sg, self.1)
         }
 
-        fn equiv_class(&mut self, root: ClassId<C>) -> Self::EquivClass<'_> {
-            let sg = self.0.subgraph(format!("cluster_{}", root.id()));
+        fn equiv_class(&mut self, root: EClass<C>) -> Self::EquivClass<'_> {
+            let sg = self.0.subgraph(format!("cluster_{}", root.class().id()));
             sg.style("filled");
-            sg.label(format!("{}", root.id()));
+            sg.label(format!("{}", root.class().id()));
 
-            let rep_id = Cow::from(format!("class_{}", root.id()));
+            let rep_id = Cow::from(format!("class_{}", root.class().id()));
             let class_node = sg.node(rep_id.clone());
             class_node.style("invis");
             class_node.shape("point");
@@ -334,7 +325,7 @@ pub mod dot {
             EquivClass(rep_id, sg, self.1)
         }
 
-        fn edge(&mut self, node: &Self::NodeId, class: &Self::ClassId, op: &F, arg_idx: usize) {
+        fn edge(&mut self, node: &Self::NodeId, class: &Self::EClassId, op: &F, arg_idx: usize) {
             struct Fmt<'a, F: ?Sized, M: ?Sized>(&'a F, usize, &'a M);
 
             impl<F: ?Sized, M: Formatter<F>> fmt::Display for Fmt<'_, F, M> {
@@ -354,9 +345,9 @@ pub mod dot {
 
         fn parent_edge(
             &mut self,
-            class: &Self::ClassId,
+            class: &Self::EClassId,
             parent: &Self::NodeId,
-            parent_class: Option<&Self::ClassId>,
+            parent_class: Option<&Self::EClassId>,
             label: Option<&str>,
         ) {
             let parent_edge = self.0.edge(class.clone(), parent.clone());
@@ -390,7 +381,7 @@ pub mod dot {
         #[inline]
         fn id(&self) -> &Self::Id { &self.0 }
 
-        fn node(&mut self, node: &ENode<F, C>) -> Self::Node {
+        fn node<R: ReifyOp<F>>(&mut self, ops: &R, node: &ENode<F, C>) -> Self::Node {
             struct Fmt<'a, F: ?Sized, M: ?Sized>(&'a F, &'a M);
 
             impl<F: ?Sized, M: Formatter<F>> fmt::Display for Fmt<'_, F, M> {
@@ -400,13 +391,13 @@ pub mod dot {
                 }
             }
 
-            let mut label = format!("{}(", Fmt(node.op(), &self.2));
+            let mut label = format!("{}(", Fmt(ops.reify(node.op()), &self.2));
             for (i, arg) in node.args().iter().enumerate() {
                 if i > 0 {
                     label.push(',');
                 }
 
-                label.push_str(&arg.id().to_string());
+                label.push_str(&arg.class().id().to_string());
             }
             label.push(')');
             let id = Cow::from(format!("{}_node_{label}", self.0));
@@ -431,7 +422,7 @@ pub mod dot {
     impl<M> SnapshotUnionFind for UnionFind<'_, M> {
         type Class = UfClass;
         type ClassId = Cow<'static, str>;
-        type GraphClassId = Cow<'static, str>;
+        type GraphEClassId = Cow<'static, str>;
         type NodeId = Cow<'static, str>;
 
         fn class(&mut self, fmt: fmt::Arguments) -> Self::Class {
@@ -447,7 +438,7 @@ pub mod dot {
             self.1.edge(class.clone(), parent.clone());
         }
 
-        fn link_from_graph_class(&mut self, from: &Self::GraphClassId, to: &Self::ClassId) {
+        fn link_from_graph_class(&mut self, from: &Self::GraphEClassId, to: &Self::ClassId) {
             let edge = self.1.edge(from.clone(), to.clone());
             edge.style("dashed");
             edge.constraint("false");
@@ -520,25 +511,28 @@ impl<F: ?Sized, C: ?Sized, M: dot::Formatter<F>, G: FnMut(dot::Snapshot)> EGraph
         }
     }
 
-    fn hl_class(&mut self, root: ClassId<C>) {
+    fn hl_class(&mut self, root: EClass<C>) {
         self.0
             .as_mut()
             .unwrap()
             .graph
-            .subgraph(format!("cluster_{}", root.id()))
+            .subgraph(format!("cluster_{}", root.class().id()))
             .pen_width("4.0");
     }
 
     #[inline]
-    fn hl_classes<I: IntoIterator<Item = ClassId<C>>>(&mut self, it: I) {
+    fn hl_classes<I: IntoIterator<Item = EClass<C>>>(&mut self, it: I) {
         it.into_iter().for_each(|c| self.hl_class(c));
     }
 
-    fn hl_merges<I: IntoIterator<Item = (ClassId<C>, ClassId<C>)>>(&mut self, it: I) {
+    fn hl_merges<I: IntoIterator<Item = (EClass<C>, EClass<C>)>>(&mut self, it: I) {
         let graph = &mut self.0.as_mut().unwrap().graph;
 
         for (a, b) in it {
-            let edge = graph.edge(format!("class_{}", a.id()), format!("class_{}", b.id()));
+            let edge = graph.edge(
+                format!("class_{}", a.class().id()),
+                format!("class_{}", b.class().id()),
+            );
 
             edge.color("red");
             edge.style("dashed");
@@ -553,20 +547,22 @@ pub fn dot_graph<
     F: Eq + Hash + 'b,
     C: 'b,
     M: dot::Formatter<F>,
-    IR: IntoIterator<Item = (ClassId<C>, IN)> + Clone,
+    R: ReifyOp<F>,
+    IR: IntoIterator<Item = (EClass<C>, IN)> + Clone,
     IN: IntoIterator<Item = &'b crate::egraph::ENode<F, C>>,
 >(
     f: M,
+    ops: &R,
     roots: IR,
 ) -> crate::dot::Graph<'static> {
     let mut graph = dot::Graph::new(f);
-    snapshot_graph(&mut graph, roots);
+    snapshot_graph(&mut graph, ops, roots);
     graph.0
 }
 
 #[derive(Debug)]
 pub struct SnapshotGraphNodes<'a, F, C, IC, IN> {
-    pub class_reps: HashMap<ClassId<C>, IC>,
+    pub class_reps: HashMap<EClass<C>, IC>,
     pub node_ids: HashMap<&'a ENode<F, C>, IN>,
 }
 
@@ -576,12 +572,14 @@ pub fn snapshot_graph<
     F: Eq + Hash + 'b,
     C: 'b,
     S: SnapshotEGraph<F, C>,
-    IR: IntoIterator<Item = (ClassId<C>, IN)> + Clone,
+    R: ReifyOp<F>,
+    IR: IntoIterator<Item = (EClass<C>, IN)> + Clone,
     IN: IntoIterator<Item = &'b ENode<F, C>>,
 >(
     graph: &mut S,
+    ops: &R,
     roots: IR,
-) -> SnapshotGraphNodes<'b, F, C, S::ClassId, S::NodeId> {
+) -> SnapshotGraphNodes<'b, F, C, S::EClassId, S::NodeId> {
     let mut class_reps = HashMap::new();
     let mut node_ids = HashMap::new();
 
@@ -590,7 +588,7 @@ pub fn snapshot_graph<
         assert!(class_reps.insert(root, cls.id().clone()).is_none());
 
         for enode in enodes {
-            let node = cls.node(enode);
+            let node = cls.node(ops, enode);
             assert!(node_ids.insert(enode, node.id().clone()).is_none());
         }
     }
@@ -602,7 +600,12 @@ pub fn snapshot_graph<
                     .entry(edge)
                     .or_insert_with(|| graph.equiv_class(edge).id().clone());
 
-                graph.edge(node_ids.get(enode).unwrap(), class, enode.op(), i);
+                graph.edge(
+                    node_ids.get(enode).unwrap(),
+                    class,
+                    ops.reify(enode.op()),
+                    i,
+                );
             }
         }
     }

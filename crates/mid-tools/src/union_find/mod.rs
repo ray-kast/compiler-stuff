@@ -1,60 +1,30 @@
 //! A disjoint-set data structure and relevant support types
 
-use std::{cmp::Ordering, fmt, hash, marker::PhantomData};
+use std::{fmt, marker::PhantomData};
 
-use vec_forest::VecForestSet;
+use derive_where::derive_where;
 
 pub mod disjoint_set;
 pub mod linked_arc;
 pub mod vec_forest;
 
+#[derive_where(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash; )]
 #[repr(transparent)]
-pub struct ClassId<C: ?Sized = ()>(usize, PhantomData<fn(&C)>);
+pub struct ClassId<C: ?Sized = ()>(usize, PhantomData<C>);
 
 impl<C: ?Sized> ClassId<C> {
+    #[inline]
     const fn new(id: usize) -> Self { Self(id, PhantomData) }
 
+    #[inline]
     #[must_use]
-    pub fn id(self) -> usize { self.0 }
+    pub const fn id(self) -> usize { self.0 }
 }
 
 impl<C: ?Sized> fmt::Debug for ClassId<C> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Self(id, PhantomData) = self;
-        f.debug_tuple("EClass").field(id).finish()
-    }
-}
-
-impl<C: ?Sized> Clone for ClassId<C> {
-    fn clone(&self) -> Self { *self }
-}
-
-impl<C: ?Sized> Copy for ClassId<C> {}
-
-impl<C: ?Sized> PartialEq for ClassId<C> {
-    fn eq(&self, other: &Self) -> bool {
-        let Self(id, PhantomData) = *self;
-        id == other.0
-    }
-}
-
-impl<C: ?Sized> Eq for ClassId<C> {}
-
-impl<C: ?Sized> Ord for ClassId<C> {
-    fn cmp(&self, other: &Self) -> Ordering {
-        let Self(id, PhantomData) = *self;
-        id.cmp(&other.0)
-    }
-}
-
-impl<C: ?Sized> PartialOrd for ClassId<C> {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> { Some(self.cmp(other)) }
-}
-
-impl<C: ?Sized> hash::Hash for ClassId<C> {
-    fn hash<H: hash::Hasher>(&self, state: &mut H) {
-        self.0.hash(state);
-        self.1.hash(state);
+        f.debug_tuple("ClassId").field(id).finish()
     }
 }
 
@@ -69,6 +39,7 @@ pub type NoNode = disjoint_set::NoNode<usize>;
 pub type Unioned<C> = disjoint_set::Unioned<ClassId<C>>;
 
 /// A disjoint-set data structure
+#[derive_where(Default, Clone; )]
 pub struct UnionFind<C: ?Sized = ()>(vec_forest::VecForestSet, PhantomData<[ClassId<C>]>);
 
 impl<C: ?Sized> fmt::Debug for UnionFind<C> {
@@ -76,14 +47,6 @@ impl<C: ?Sized> fmt::Debug for UnionFind<C> {
         let Self(nodes, PhantomData) = self;
         fmt::Debug::fmt(nodes, f)
     }
-}
-
-impl<C: ?Sized> Default for UnionFind<C> {
-    fn default() -> Self { Self(VecForestSet::default(), PhantomData) }
-}
-
-impl<C: ?Sized> Clone for UnionFind<C> {
-    fn clone(&self) -> Self { Self(self.0.clone(), PhantomData) }
 }
 
 impl<C: ?Sized> UnionFind<C> {
@@ -157,6 +120,12 @@ impl<C: ?Sized> Iterator for Classes<C> {
     fn next(&mut self) -> Option<Self::Item> { self.0.next().map(ClassId::new) }
 }
 
+impl<C: ?Sized> ExactSizeIterator for Classes<C> {
+    #[inline]
+    fn len(&self) -> usize { self.0.len() }
+}
+
+#[derive_where(Clone; )]
 #[must_use]
 #[repr(transparent)]
 pub struct Roots<'a, C: ?Sized>(vec_forest::Roots<'a>, PhantomData<&'a [ClassId<C>]>);
@@ -166,10 +135,6 @@ impl<C: ?Sized> fmt::Debug for Roots<'_, C> {
         let Self(it, PhantomData) = self;
         fmt::Debug::fmt(it, f)
     }
-}
-
-impl<C: ?Sized> Clone for Roots<'_, C> {
-    fn clone(&self) -> Self { Self(self.0.clone(), PhantomData) }
 }
 
 impl<C: ?Sized> Iterator for Roots<'_, C> {

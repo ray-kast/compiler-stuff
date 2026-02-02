@@ -1,5 +1,6 @@
 use std::{borrow::Borrow, fmt, hash::Hash};
 
+use derive_where::derive_where;
 use hashbrown::HashMap;
 
 #[derive(thiserror::Error)]
@@ -47,6 +48,7 @@ impl<L: fmt::Display, R: fmt::Display> fmt::Display for InsertError<L, R> {
     }
 }
 
+#[derive_where(Default; )]
 #[derive(Clone)]
 pub struct Bijection<L, R> {
     fwd: HashMap<L, R>,
@@ -68,11 +70,6 @@ impl<L: fmt::Debug, R: fmt::Debug> fmt::Debug for Bijection<L, R> {
             .entries(self.fwd.iter().map(|(l, r)| Pair(l, r)))
             .finish()
     }
-}
-
-impl<L, R> Default for Bijection<L, R> {
-    #[inline]
-    fn default() -> Self { Self::new() }
 }
 
 impl<L, R> Bijection<L, R> {

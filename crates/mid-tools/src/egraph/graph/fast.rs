@@ -1,41 +1,24 @@
-use std::{
-    fmt,
-    hash::{BuildHasher, Hash},
-    mem,
-};
+use super::prelude::*;
 
-use hashbrown::{HashMap, HashSet};
-
-use super::{
-    prelude::*,
-    test_tools::EGraphParts,
-    trace::{self, SnapshotEGraph, SnapshotEquivClass},
-    ClassNodes, EGraphTrace, ENode,
-};
-use crate::{
-    dot,
-    union_find::{ClassId, NoNode, UnionFind, Unioned},
-};
-
-struct EClassData<F, C, S> {
-    parents: HashMap<ClassId<ENode<F, C>>, ClassId<C>, S>,
+#[derive_where(Debug; )]
+#[derive_where(Clone; S)]
+struct OpData<F, C, S> {
+    nodes: HashSet<ClassId<ENode<F, C>>, S>,
 }
 
-impl<F: fmt::Debug, C, S> fmt::Debug for EClassData<F, C, S> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Self { parents } = self;
-        f.debug_struct("EClassData")
-            .field("parents", parents)
-            .finish()
-    }
-}
-
-impl<F, C, S: Clone> Clone for EClassData<F, C, S> {
-    fn clone(&self) -> Self {
+impl<F, C, S> OpData<F, C, S> {
+    #[inline]
+    fn new(h: S) -> Self {
         Self {
-            parents: self.parents.clone(),
+            nodes: HashSet::with_hasher(h),
         }
     }
+}
+
+#[derive_where(Debug; )]
+#[derive_where(Clone; S)]
+struct EClassData<F, C, S> {
+    parents: HashMap<ClassId<ENode<F, C>>, EClass<C>, S>,
 }
 
 impl<F, C, S> EClassData<F, C, S> {
@@ -47,76 +30,34 @@ impl<F, C, S> EClassData<F, C, S> {
     }
 }
 
+#[derive_where(Debug, Clone; )]
 struct NodeData<F, C> {
     node: ENode<F, C>,
-    class: ClassId<C>,
-}
-
-impl<F: fmt::Debug, C> fmt::Debug for NodeData<F, C> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Self { node, class } = self;
-        f.debug_struct("NodeData")
-            .field("node", node)
-            .field("class", class)
-            .finish()
-    }
-}
-
-impl<F, C> Clone for NodeData<F, C> {
-    fn clone(&self) -> Self {
-        Self {
-            node: self.node.clone(),
-            class: self.class,
-        }
-    }
+    class: EClass<C>,
 }
 
 impl<F, C> NodeData<F, C> {
     #[inline]
-    fn new(node: ENode<F, C>, class: ClassId<C>) -> Self { Self { node, class } }
+    fn new(node: ENode<F, C>, class: EClass<C>) -> Self { Self { node, class } }
 }
 
+macro_rules! new_hasher {
+    ($self:expr) => {
+        $self.node_congr_classes.hasher().clone()
+    };
+}
+
+#[derive_where(Debug; F)]
+#[derive_where(Default; S)]
+#[derive_where(Clone; F, S)]
 pub struct EGraph<F, C, S = hashbrown::DefaultHashBuilder> {
-    eq_uf: UnionFind<C>,
+    eq_uf: EqUnionFind<C>,
     congr_uf: UnionFind<ENode<F, C>>,
-    class_data: HashMap<ClassId<C>, EClassData<F, C, S>, S>,
+    op_data: OpMap<F, OpData<F, C, S>>,
+    class_data: HashMap<EClass<C>, EClassData<F, C, S>, S>,
     node_data: HashMap<ClassId<ENode<F, C>>, NodeData<F, C>, S>,
     node_congr_classes: HashMap<ENode<F, C>, ClassId<ENode<F, C>>, S>,
     poison: bool,
-}
-
-impl<F: fmt::Debug, C, S> fmt::Debug for EGraph<F, C, S> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Self {
-            eq_uf,
-            congr_uf,
-            class_data,
-            node_data,
-            node_congr_classes,
-            poison,
-        } = self;
-        f.debug_struct("EGraph")
-            .field("eq_uf", eq_uf)
-            .field("congr_uf", congr_uf)
-            .field("class_data", class_data)
-            .field("node_data", node_data)
-            .field("node_congr_classes", node_congr_classes)
-            .field("poison", poison)
-            .finish()
-    }
-}
-
-impl<F, C, S: Clone> Clone for EGraph<F, C, S> {
-    fn clone(&self) -> Self {
-        Self {
-            eq_uf: self.eq_uf.clone(),
-            congr_uf: self.congr_uf.clone(),
-            class_data: self.class_data.clone(),
-            node_data: self.node_data.clone(),
-            node_congr_classes: self.node_congr_classes.clone(),
-            poison: self.poison,
-        }
-    }
 }
 
 impl<F, C> EGraph<F, C> {
@@ -125,26 +66,19 @@ impl<F, C> EGraph<F, C> {
     pub fn new() -> Self { Self::with_hasher(hashbrown::DefaultHashBuilder::default()) }
 }
 
-impl<F, C> Default for EGraph<F, C> {
-    #[inline]
-    fn default() -> Self { Self::new() }
-}
-
 impl<F, C, S: Clone> EGraph<F, C, S> {
     #[must_use]
     pub fn with_hasher(h: S) -> Self {
         Self {
-            eq_uf: UnionFind::new(),
+            eq_uf: EqUnionFind::new(),
             congr_uf: UnionFind::new(),
+            op_data: OpMap::new(),
             class_data: HashMap::with_hasher(h.clone()),
             node_data: HashMap::with_hasher(h.clone()),
             node_congr_classes: HashMap::with_hasher(h),
             poison: false,
         }
     }
-
-    #[inline]
-    fn new_hasher(&self) -> S { self.node_congr_classes.hasher().clone() }
 }
 
 impl<F, C, S> EGraph<F, C, S> {
@@ -154,13 +88,14 @@ impl<F, C, S> EGraph<F, C, S> {
     }
 }
 
-impl<F: Eq + Hash, C, S: BuildHasher> From<EGraph<F, C, S>> for EGraphParts<F, C> {
+impl<F, C, S: BuildHasher> From<EGraph<F, C, S>> for EGraphParts<F, C> {
     fn from(eg: EGraph<F, C, S>) -> Self {
         eg.poison_check();
 
         let EGraph {
             eq_uf,
             congr_uf: _,
+            op_data: _,
             class_data: _,
             mut node_data,
             node_congr_classes,
@@ -185,7 +120,19 @@ impl<F: Eq + Hash, C, S: Clone + BuildHasher> EGraphCore for EGraph<F, C, S> {
     type Class = C;
     type FuncSymbol = F;
 
-    fn add(&mut self, mut node: ENode<F, C>) -> Result<ClassId<C>, NoNode> {
+    #[inline]
+    fn atomize(&mut self, op: Self::FuncSymbol) -> ENodeOp<Self::FuncSymbol> {
+        self.op_data
+            .atomize(op, || OpData::new(new_hasher!(self)))
+            .0
+    }
+
+    #[inline]
+    fn get_op(&self, op: ENodeOp<Self::FuncSymbol>) -> Option<&Self::FuncSymbol> {
+        self.op_data.get(op)
+    }
+
+    fn add(&mut self, mut node: ENode<F, C>) -> Result<EClass<C>, NoNode> {
         node.canonicalize_classes(&self.eq_uf)?;
 
         if let Some(c) = self.node_congr_classes.get(&node) {
@@ -201,7 +148,7 @@ impl<F: Eq + Hash, C, S: Clone + BuildHasher> EGraphCore for EGraph<F, C, S> {
             .is_none());
         assert!(self
             .class_data
-            .insert(eq_class, EClassData::new(self.new_hasher()))
+            .insert(eq_class, EClassData::new(new_hasher!(self)))
             .is_none());
 
         for &arg in node.args() {
@@ -224,7 +171,7 @@ impl<F: Eq + Hash, C, S: Clone + BuildHasher> EGraphRead for EGraph<F, C, S> {
     type Hasher = S;
 
     #[inline]
-    fn find(&self, class: ClassId<C>) -> Result<ClassId<C>, NoNode> {
+    fn find(&self, class: EClass<C>) -> Result<EClass<C>, NoNode> {
         self.poison_check();
         self.eq_uf.find(class)
     }
@@ -245,11 +192,11 @@ impl<F: Eq + Hash, C, S: Clone + BuildHasher> EGraphRead for EGraph<F, C, S> {
         self.poison_check();
 
         self.node_data.values().fold(
-            HashMap::with_capacity_and_hasher(self.node_data.len(), self.new_hasher()),
+            HashMap::with_capacity_and_hasher(self.node_data.len(), new_hasher!(self)),
             |mut m, d| {
                 assert!(m
                     .entry(self.eq_uf.find(d.class).unwrap())
-                    .or_insert_with(|| HashSet::with_hasher(self.new_hasher()))
+                    .or_insert_with(|| HashSet::with_hasher(new_hasher!(self)))
                     .insert(&d.node));
                 m
             },
@@ -259,7 +206,7 @@ impl<F: Eq + Hash, C, S: Clone + BuildHasher> EGraphRead for EGraph<F, C, S> {
     #[inline]
     fn dot<M: trace::dot::Formatter<F>>(&self, f: M) -> dot::Graph<'static> {
         self.poison_check();
-        trace::dot_graph(f, self.class_nodes())
+        trace::dot_graph(f, &self.op_data, self.class_nodes())
     }
 }
 
@@ -272,7 +219,7 @@ impl<F: Eq + Hash, C, S: Clone + BuildHasher> EGraphUpgradeTrace for EGraph<F, C
         self.poison_check();
         self.poison = true;
 
-        let h = self.new_hasher();
+        let h = new_hasher!(self);
         EGraphMut {
             eg: self,
             dirty: HashMap::with_hasher(h),
@@ -281,25 +228,13 @@ impl<F: Eq + Hash, C, S: Clone + BuildHasher> EGraphUpgradeTrace for EGraph<F, C
     }
 }
 
-type DirtySet<C, S> = HashMap<ClassId<C>, HashSet<ClassId<C>, S>, S>;
+type DirtySet<C, S> = HashMap<EClass<C>, HashSet<EClass<C>, S>, S>;
 
+#[derive_where(Debug; F, T)]
 pub struct EGraphMut<'a, F: Eq + Hash, C, T: EGraphTrace<F, C>, S: Clone + BuildHasher> {
     eg: &'a mut EGraph<F, C, S>,
     dirty: DirtySet<C, S>,
     tracer: T,
-}
-
-impl<F: fmt::Debug + Eq + Hash, C, T: fmt::Debug + EGraphTrace<F, C>, S: Clone + BuildHasher>
-    fmt::Debug for EGraphMut<'_, F, C, T, S>
-{
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Self { eg, dirty, tracer } = self;
-        f.debug_struct("EGraphMut")
-            .field("eg", eg)
-            .field("dirty", dirty)
-            .field("tracer", tracer)
-            .finish()
-    }
 }
 
 impl<F: Eq + Hash, C, T: EGraphTrace<F, C>, S: Clone + BuildHasher> Drop
@@ -381,19 +316,28 @@ impl<F: Eq + Hash, C, T: EGraphTrace<F, C>, S: Clone + BuildHasher> EGraphCore
     type Class = C;
     type FuncSymbol = F;
 
-    fn add(&mut self, node: ENode<F, C>) -> Result<ClassId<C>, NoNode> { self.eg.add(node) }
+    #[inline]
+    fn atomize(&mut self, op: Self::FuncSymbol) -> ENodeOp<Self::FuncSymbol> { self.eg.atomize(op) }
+
+    #[inline]
+    fn get_op(&self, op: ENodeOp<Self::FuncSymbol>) -> Option<&Self::FuncSymbol> {
+        self.eg.get_op(op)
+    }
+
+    #[inline]
+    fn add(&mut self, node: ENode<F, C>) -> Result<EClass<C>, NoNode> { self.eg.add(node) }
 }
 
 impl<F: Eq + Hash, C, T: EGraphTrace<F, C>, S: Clone + BuildHasher> EGraphWrite
     for EGraphMut<'_, F, C, T, S>
 {
-    fn merge(&mut self, a: ClassId<C>, b: ClassId<C>) -> Result<Unioned<C>, NoNode> {
+    fn merge(&mut self, a: EClass<C>, b: EClass<C>) -> Result<Unioned<C>, NoNode> {
         let union = self.eg.eq_uf.union(a, b)?;
 
         if let Some(other) = union.unioned {
             self.dirty
                 .entry(union.root)
-                .or_insert_with(|| HashSet::with_hasher(self.eg.new_hasher()))
+                .or_insert_with(|| HashSet::with_hasher(new_hasher!(self.eg)))
                 .insert(other);
         }
 
@@ -402,23 +346,24 @@ impl<F: Eq + Hash, C, T: EGraphTrace<F, C>, S: Clone + BuildHasher> EGraphWrite
 }
 
 impl<F: Eq + Hash, C, T: EGraphTrace<F, C>, S: Clone + BuildHasher> EGraphMut<'_, F, C, T, S> {
-    fn trace<G: FnOnce() -> I, I: IntoIterator<Item = ClassId<C>>>(&mut self, current: G) {
+    fn trace<G: FnOnce() -> I, I: IntoIterator<Item = EClass<C>>>(&mut self, current: G) {
         self.tracer.graph(|g| {
             let mut nodes = trace::snapshot_graph(
                 g,
+                &self.eg.op_data,
                 self.eg.node_data.values().fold(
-                    HashMap::with_hasher(self.eg.new_hasher()),
+                    HashMap::with_hasher(new_hasher!(self.eg)),
                     |mut m: HashMap<_, HashSet<_, _>, _>, d| {
                         assert!(m
                             .entry(self.eg.eq_uf.find(d.class).unwrap())
-                            .or_insert_with(|| HashSet::with_hasher(self.eg.new_hasher()))
+                            .or_insert_with(|| HashSet::with_hasher(new_hasher!(self.eg)))
                             .insert(&d.node));
                         m
                     },
                 ),
             );
 
-            let mut seen = HashSet::with_hasher(self.eg.new_hasher());
+            let mut seen = HashSet::with_hasher(new_hasher!(self.eg));
             for class in current() {
                 let data = self.eg.class_data.get(&class).unwrap();
                 for (&parent, &par_id) in &data.parents {
@@ -443,7 +388,7 @@ impl<F: Eq + Hash, C, T: EGraphTrace<F, C>, S: Clone + BuildHasher> EGraphMut<'_
                             .get(&self.eg.node_data.get(&parent).unwrap().node)
                             .unwrap(),
                         Some(nodes.class_reps.get(&par_id).unwrap()),
-                        Some(&format!("{}-{}", class.id(), parent.id())),
+                        Some(&format!("{}-{}", class.class().id(), parent.id())),
                     );
                 }
             }
@@ -485,7 +430,7 @@ impl<F: Eq + Hash, C, T: EGraphTrace<F, C>, S: Clone + BuildHasher> EGraphMut<'_
     }
 
     fn rebuild(&mut self) {
-        let mut q = DirtySet::with_capacity_and_hasher(self.dirty.len(), self.eg.new_hasher());
+        let mut q = DirtySet::with_capacity_and_hasher(self.dirty.len(), new_hasher!(self.eg));
         while !self.dirty.is_empty() {
             #[cfg(any(test, feature = "test"))]
             {
@@ -501,7 +446,7 @@ impl<F: Eq + Hash, C, T: EGraphTrace<F, C>, S: Clone + BuildHasher> EGraphMut<'_
 
                 q.entry(root)
                     .or_insert_with(|| {
-                        HashSet::with_capacity_and_hasher(unioned.len(), self.eg.new_hasher())
+                        HashSet::with_capacity_and_hasher(unioned.len(), new_hasher!(self.eg))
                     })
                     .extend(unioned);
             }
@@ -521,7 +466,7 @@ impl<F: Eq + Hash, C, T: EGraphTrace<F, C>, S: Clone + BuildHasher> EGraphMut<'_
     }
 
     #[allow(clippy::too_many_lines, reason = "its just that complicated")]
-    fn repair(&mut self, root: ClassId<C>, unioned: HashSet<ClassId<C>, S>) {
+    fn repair(&mut self, root: EClass<C>, unioned: HashSet<EClass<C>, S>) {
         use hashbrown::hash_map::Entry;
 
         self.trace(|| [root].into_iter().chain(unioned.iter().copied()));
@@ -538,7 +483,7 @@ impl<F: Eq + Hash, C, T: EGraphTrace<F, C>, S: Clone + BuildHasher> EGraphMut<'_
             })
             .collect();
 
-        let h = self.eg.new_hasher();
+        let h = new_hasher!(self.eg);
         let root_data = self
             .eg
             .class_data
@@ -585,7 +530,7 @@ impl<F: Eq + Hash, C, T: EGraphTrace<F, C>, S: Clone + BuildHasher> EGraphMut<'_
                             )
                             .expect_invariant("Missing data for updated parent");
 
-                        let Unioned { root, unioned } = self
+                        let UfUnioned { root, unioned } = self
                             .eg
                             .congr_uf
                             .union(other_congr_class, old_congr_class)
@@ -703,7 +648,7 @@ impl<F: Eq + Hash, C, T: EGraphTrace<F, C>, S: Clone + BuildHasher> EGraphMut<'_
                 "Equivalence class was not canonical"
             );
 
-            let mut seen = HashMap::with_hasher(self.eg.new_hasher());
+            let mut seen = HashMap::with_hasher(new_hasher!(self.eg));
             for (&congr_class, &eq_class) in parents {
                 let congr_class = self.eg.congr_uf.find(congr_class).unwrap();
                 let eq_class = self.eg.eq_uf.find(eq_class).unwrap();

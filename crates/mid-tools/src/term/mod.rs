@@ -1,28 +1,37 @@
-use std::hash::Hash;
-
-pub trait TermContext {
+pub trait IntoTerms<Cx>: Sized {
     type Term: Term;
-    type NoArgError: std::error::Error;
 
-    fn term_from_arg(
-        &self,
-        arg: <Self::Term as Term>::Arg<'_>,
-    ) -> Result<&Self::Term, Self::NoArgError>;
+    fn into_terms(self, cx: &Cx) -> impl Iterator<Item = Self::Term>;
+}
+
+pub trait TermSingleton<Cx>: IntoTerms<Cx> {
+    fn into_term(self, cx: &Cx) -> Self::Term {
+        let mut it = self.into_terms(cx);
+        let term = it.next().unwrap();
+        assert!(it.next().is_none(), "Term set must be a singleton");
+        term
+    }
 }
 
 pub trait Term {
-    type Context: TermContext;
-    type Operation: Eq + Hash;
-    type Arg<'a>: Copy
-    where Self: 'a;
+    type Symbol: Eq;
+    type Arg;
 
     fn arity(&self) -> usize;
 
-    fn arg(&self, idx: usize) -> Option<Self::Arg<'_>>;
+    fn arg(&self, idx: usize) -> Option<Self::Arg>;
 }
 
-pub trait TermArg<'a, C: TermContext>: Sized
-where C::Term: Term<Arg<'a> = Self> + 'a
-{
-    fn term(self, ctx: &C) -> Result<&C::Term, C::NoArgError> { ctx.term_from_arg(self) }
+impl<Cx, T: Term> IntoTerms<Cx> for T {
+    type Term = Self;
+
+    #[inline]
+    fn into_terms(self, _: &Cx) -> impl Iterator<Item = Self::Term> { [self].into_iter() }
 }
+
+impl<Cx, T: Term> TermSingleton<Cx> for T {
+    #[inline]
+    fn into_term(self, _: &Cx) -> Self::Term { self }
+}
+
+pub trait UniqueTerm<Cx>: Term<Arg: TermSingleton<Cx>> {}

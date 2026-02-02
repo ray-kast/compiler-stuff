@@ -1,7 +1,10 @@
 use std::{borrow::Borrow, fmt, ops};
 
+use derive_where::derive_where;
+
 use crate::partition_map::{IntoPartitions, Partition, PartitionBounds, PartitionMap, Partitions};
 
+#[derive_where(Default; )]
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[repr(transparent)]
 pub struct RangeSet<T>(PartitionMap<T, bool>);

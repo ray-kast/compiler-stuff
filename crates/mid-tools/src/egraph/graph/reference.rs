@@ -1,45 +1,16 @@
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    fmt,
-    hash::Hash,
-    mem,
-};
+use super::prelude::*;
 
-use hashbrown::{HashMap, HashSet};
+#[derive_where(Debug, Default, Clone; )]
+struct OpData<F, C> {
+    _p: std::marker::PhantomData<(F, C)>,
+}
 
-use super::{
-    prelude::*,
-    test_tools::EGraphParts,
-    trace::{self, SnapshotEGraph},
-    ClassNodes, EGraphTrace, EGraphWriteTrace, ENode,
-};
-use crate::{
-    dot,
-    union_find::{ClassId, NoNode, UnionFind, Unioned},
-};
-
+#[derive_where(Debug, Clone; )]
 struct EClassData<F, C> {
-    parents: BTreeMap<ENode<F, C>, ClassId<C>>,
+    parents: BTreeMap<ENode<F, C>, EClass<C>>,
 }
 
-impl<F: fmt::Debug, C> fmt::Debug for EClassData<F, C> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Self { parents } = self;
-        f.debug_struct("EClassData")
-            .field("parents", parents)
-            .finish()
-    }
-}
-
-impl<F, C> Clone for EClassData<F, C> {
-    fn clone(&self) -> Self {
-        Self {
-            parents: self.parents.clone(),
-        }
-    }
-}
-
-impl<F: Ord, C> EClassData<F, C> {
+impl<F, C> EClassData<F, C> {
     fn new() -> Self {
         Self {
             parents: BTreeMap::new(),
@@ -47,56 +18,32 @@ impl<F: Ord, C> EClassData<F, C> {
     }
 }
 
+#[derive_where(Debug, Clone; F)]
+#[derive_where(Default; )]
 pub struct EGraph<F, C> {
-    uf: UnionFind<C>,
-    class_data: BTreeMap<ClassId<C>, EClassData<F, C>>,
-    node_classes: BTreeMap<ENode<F, C>, ClassId<C>>,
-}
-
-impl<F: fmt::Debug, C> fmt::Debug for EGraph<F, C> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Self {
-            uf,
-            class_data,
-            node_classes,
-        } = self;
-        f.debug_struct("EGraph")
-            .field("uf", uf)
-            .field("class_data", class_data)
-            .field("node_classes", node_classes)
-            .finish()
-    }
-}
-
-impl<F, C> Clone for EGraph<F, C> {
-    fn clone(&self) -> Self {
-        Self {
-            uf: self.uf.clone(),
-            class_data: self.class_data.clone(),
-            node_classes: self.node_classes.clone(),
-        }
-    }
-}
-
-impl<F, C> Default for EGraph<F, C> {
-    fn default() -> Self { Self::new() }
+    uf: EqUnionFind<C>,
+    op_data: OpMap<F, OpData<F, C>>,
+    class_data: BTreeMap<EClass<C>, EClassData<F, C>>,
+    node_classes: BTreeMap<ENode<F, C>, EClass<C>>,
 }
 
 impl<F, C> EGraph<F, C> {
     #[must_use]
     pub fn new() -> Self {
         Self {
-            uf: UnionFind::new(),
+            uf: EqUnionFind::new(),
+            op_data: OpMap::new(),
             class_data: BTreeMap::new(),
             node_classes: BTreeMap::new(),
         }
     }
 }
 
-impl<F: Ord + Hash, C> From<EGraph<F, C>> for EGraphParts<F, C> {
+impl<F: Eq + Hash, C> From<EGraph<F, C>> for EGraphParts<F, C> {
     fn from(eg: EGraph<F, C>) -> Self {
         let EGraph {
             uf,
+            op_data: _,
             class_data: _,
             node_classes,
         } = eg;
@@ -110,11 +57,20 @@ impl<F: Ord + Hash, C> From<EGraph<F, C>> for EGraphParts<F, C> {
     }
 }
 
-impl<F: Ord, C> EGraphCore for EGraph<F, C> {
+impl<F: Eq + Hash, C> EGraphCore for EGraph<F, C> {
     type Class = C;
     type FuncSymbol = F;
 
-    fn add(&mut self, mut node: ENode<F, C>) -> Result<ClassId<C>, NoNode> {
+    #[inline]
+    fn atomize(&mut self, op: Self::FuncSymbol) -> ENodeOp<Self::FuncSymbol> {
+        self.op_data.atomize(op, OpData::default).0
+    }
+
+    fn get_op(&self, op: ENodeOp<Self::FuncSymbol>) -> Option<&Self::FuncSymbol> {
+        self.op_data.get(op)
+    }
+
+    fn add(&mut self, mut node: ENode<F, C>) -> Result<EClass<C>, NoNode> {
         node.canonicalize_classes(&self.uf)?;
         Ok(if let Some(&class) = self.node_classes.get(&node) {
             assert_eq!(class, self.uf.find(class).unwrap());
@@ -140,11 +96,11 @@ impl<F: Ord, C> EGraphCore for EGraph<F, C> {
     }
 }
 
-impl<F: Ord + Hash, C> EGraphRead for EGraph<F, C> {
+impl<F: Eq + Hash, C> EGraphRead for EGraph<F, C> {
     type Hasher = hashbrown::DefaultHashBuilder;
 
     #[inline]
-    fn find(&self, class: ClassId<C>) -> Result<ClassId<C>, NoNode> { self.uf.find(class) }
+    fn find(&self, class: EClass<C>) -> Result<EClass<C>, NoNode> { self.uf.find(class) }
 
     #[inline]
     fn canonicalize(&self, node: &mut ENode<F, C>) -> Result<bool, NoNode> {
@@ -168,15 +124,15 @@ impl<F: Ord + Hash, C> EGraphRead for EGraph<F, C> {
 
     #[inline]
     fn dot<M: trace::dot::Formatter<Self::FuncSymbol>>(&self, f: M) -> dot::Graph<'static> {
-        trace::dot_graph(f, self.class_nodes())
+        trace::dot_graph(f, &self.op_data, self.class_nodes())
     }
 }
 
-impl<F: Ord + Hash, C> EGraphWriteTrace for EGraph<F, C> {
+impl<F: Eq + Hash, C> EGraphWriteTrace for EGraph<F, C> {
     fn merge_trace<T: EGraphTrace<F, C>>(
         &mut self,
-        a: ClassId<C>,
-        b: ClassId<C>,
+        a: EClass<C>,
+        b: EClass<C>,
         t: &mut T,
     ) -> Result<Unioned<C>, NoNode> {
         let ret = self.merge_impl(a, b, &mut self.uf.clone(), t);
@@ -185,9 +141,9 @@ impl<F: Ord + Hash, C> EGraphWriteTrace for EGraph<F, C> {
     }
 }
 
-impl<F: Ord + Hash, C> EGraph<F, C> {
+impl<F: Eq + Hash, C> EGraph<F, C> {
     #[inline]
-    fn trace<T: EGraphTrace<F, C>, G: FnOnce() -> I, I: IntoIterator<Item = ClassId<C>>>(
+    fn trace<T: EGraphTrace<F, C>, G: FnOnce() -> I, I: IntoIterator<Item = EClass<C>>>(
         &self,
         t: &mut T,
         current: G,
@@ -195,6 +151,7 @@ impl<F: Ord + Hash, C> EGraph<F, C> {
         t.graph(|g| {
             let nodes = trace::snapshot_graph(
                 g,
+                &self.op_data,
                 self.node_classes.iter().fold(
                     BTreeMap::new(),
                     |mut m: BTreeMap<_, BTreeSet<_>>, (n, &c)| {
@@ -227,9 +184,9 @@ impl<F: Ord + Hash, C> EGraph<F, C> {
 
     fn merge_impl<T: EGraphTrace<F, C>>(
         &mut self,
-        a: ClassId<C>,
-        b: ClassId<C>,
-        old_uf: &mut UnionFind<C>,
+        a: EClass<C>,
+        b: EClass<C>,
+        old_uf: &mut EqUnionFind<C>,
         t: &mut T,
     ) -> Result<Unioned<C>, NoNode> {
         self.trace(t, || [self.uf.find(a).unwrap(), self.uf.find(b).unwrap()]);

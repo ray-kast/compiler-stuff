@@ -1,20 +1,49 @@
+pub use class::*;
+pub use graph::fast::*;
 use hashbrown::{HashMap, HashSet};
 pub use node::*;
+pub use op::*;
 pub use trace::EGraphTrace;
 
-use crate::{
-    dot,
-    union_find::{ClassId, NoNode, Unioned},
-};
+use crate::{dot, union_find::NoNode};
 
-pub mod congr;
-pub mod fast;
+mod class;
 mod node;
-pub mod reference;
+mod op;
+pub mod term;
 pub mod trace;
 
-// TODO: a lot of this module could be cleaned up if they introduced a solution
-//       for better derive bounds
+pub mod graph {
+    pub mod congr;
+    pub mod fast;
+    pub mod reference;
+
+    mod prelude {
+        pub use std::{
+            collections::{BTreeMap, BTreeSet},
+            hash::{BuildHasher, Hash},
+            mem,
+        };
+
+        pub use derive_where::derive_where;
+        pub use hashbrown::{HashMap, HashSet};
+
+        pub(super) use super::super::{class::EqUnionFind, op::OpMap};
+        pub use super::super::{
+            class::{EClass, Unioned},
+            node::ENode,
+            op::ENodeOp,
+            prelude::*,
+            test_tools::EGraphParts,
+            trace::{self, EGraphTrace, SnapshotEGraph, SnapshotEquivClass},
+            ClassNodes, EGraphWriteTrace,
+        };
+        pub use crate::{
+            dot,
+            union_find::{ClassId, NoNode, UnionFind, Unioned as UfUnioned},
+        };
+    }
+}
 
 pub mod prelude {
     pub use super::{EGraphCore, EGraphRead, EGraphUpgrade, EGraphUpgradeTrace, EGraphWrite};
@@ -24,26 +53,41 @@ pub trait EGraphCore {
     type FuncSymbol;
     type Class;
 
+    fn atomize(&mut self, op: Self::FuncSymbol) -> ENodeOp<Self::FuncSymbol>;
+
+    fn get_op(&self, op: ENodeOp<Self::FuncSymbol>) -> Option<&Self::FuncSymbol>;
+
     fn add(
         &mut self,
         node: ENode<Self::FuncSymbol, Self::Class>,
-    ) -> Result<ClassId<Self::Class>, NoNode>;
+    ) -> Result<EClass<Self::Class>, NoNode>;
 }
 
 impl<T: ?Sized + EGraphCore> EGraphCore for &mut T {
     type Class = T::Class;
     type FuncSymbol = T::FuncSymbol;
 
+    #[inline]
+    fn atomize(&mut self, op: Self::FuncSymbol) -> ENodeOp<Self::FuncSymbol> {
+        T::atomize(self, op)
+    }
+
+    #[inline]
+    fn get_op(&self, op: ENodeOp<Self::FuncSymbol>) -> Option<&Self::FuncSymbol> {
+        T::get_op(self, op)
+    }
+
+    #[inline]
     fn add(
         &mut self,
         node: ENode<Self::FuncSymbol, Self::Class>,
-    ) -> Result<ClassId<Self::Class>, NoNode> {
+    ) -> Result<EClass<Self::Class>, NoNode> {
         T::add(self, node)
     }
 }
 
 pub type ClassNodes<'a, G, S = hashbrown::DefaultHashBuilder> = HashMap<
-    ClassId<<G as EGraphCore>::Class>,
+    EClass<<G as EGraphCore>::Class>,
     HashSet<&'a ENode<<G as EGraphCore>::FuncSymbol, <G as EGraphCore>::Class>, S>,
     S,
 >;
@@ -51,7 +95,7 @@ pub type ClassNodes<'a, G, S = hashbrown::DefaultHashBuilder> = HashMap<
 pub trait EGraphRead: EGraphCore {
     type Hasher;
 
-    fn find(&self, class: ClassId<Self::Class>) -> Result<ClassId<Self::Class>, NoNode>;
+    fn find(&self, class: EClass<Self::Class>) -> Result<EClass<Self::Class>, NoNode>;
 
     /// Returns true if the node was modified
     fn canonicalize(&self, node: &mut ENode<Self::FuncSymbol, Self::Class>)
@@ -67,25 +111,26 @@ pub trait EGraphRead: EGraphCore {
 pub trait EGraphWrite: EGraphCore {
     fn merge(
         &mut self,
-        a: ClassId<Self::Class>,
-        b: ClassId<Self::Class>,
+        a: EClass<Self::Class>,
+        b: EClass<Self::Class>,
     ) -> Result<Unioned<Self::Class>, NoNode>;
 }
 
 pub trait EGraphWriteTrace: EGraphCore {
     fn merge_trace<T: EGraphTrace<Self::FuncSymbol, Self::Class>>(
         &mut self,
-        a: ClassId<Self::Class>,
-        b: ClassId<Self::Class>,
+        a: EClass<Self::Class>,
+        b: EClass<Self::Class>,
         t: &mut T,
     ) -> Result<Unioned<Self::Class>, NoNode>;
 }
 
 impl<T: EGraphWrite> EGraphWrite for &mut T {
+    #[inline]
     fn merge(
         &mut self,
-        a: ClassId<Self::Class>,
-        b: ClassId<Self::Class>,
+        a: EClass<Self::Class>,
+        b: EClass<Self::Class>,
     ) -> Result<Unioned<Self::Class>, NoNode> {
         T::merge(self, a, b)
     }
@@ -94,8 +139,8 @@ impl<T: EGraphWrite> EGraphWrite for &mut T {
 impl<G: EGraphWriteTrace> EGraphWriteTrace for &mut G {
     fn merge_trace<T: EGraphTrace<Self::FuncSymbol, Self::Class>>(
         &mut self,
-        a: ClassId<Self::Class>,
-        b: ClassId<Self::Class>,
+        a: EClass<Self::Class>,
+        b: EClass<Self::Class>,
         t: &mut T,
     ) -> Result<Unioned<Self::Class>, NoNode> {
         G::merge_trace(self, a, b, t)
@@ -144,10 +189,18 @@ impl<G: EGraphCore, T> EGraphCore for SimpleWriteRef<'_, G, T> {
     type FuncSymbol = G::FuncSymbol;
 
     #[inline]
+    fn atomize(&mut self, op: Self::FuncSymbol) -> ENodeOp<Self::FuncSymbol> { self.0.atomize(op) }
+
+    #[inline]
+    fn get_op(&self, op: ENodeOp<Self::FuncSymbol>) -> Option<&Self::FuncSymbol> {
+        self.0.get_op(op)
+    }
+
+    #[inline]
     fn add(
         &mut self,
         node: ENode<Self::FuncSymbol, Self::Class>,
-    ) -> Result<ClassId<Self::Class>, NoNode> {
+    ) -> Result<EClass<Self::Class>, NoNode> {
         self.0.add(node)
     }
 }
@@ -158,8 +211,8 @@ impl<G: EGraphWriteTrace, T: EGraphTrace<G::FuncSymbol, G::Class>> EGraphWrite
     #[inline]
     fn merge(
         &mut self,
-        a: ClassId<Self::Class>,
-        b: ClassId<Self::Class>,
+        a: EClass<Self::Class>,
+        b: EClass<Self::Class>,
     ) -> Result<Unioned<Self::Class>, NoNode> {
         self.0.merge_trace(a, b, &mut self.1)
     }
@@ -170,24 +223,24 @@ pub mod test_tools {
 
     use hashbrown::HashMap;
 
-    use super::ENode;
-    use crate::{bijection::Bijection, union_find::ClassId};
+    use super::{EClass, ENode, EqUnionFind};
+    use crate::bijection::Bijection;
 
     #[derive(Debug)]
     pub struct EGraphParts<F, C> {
-        pub uf: crate::union_find::UnionFind<C>,
-        pub node_classes: HashMap<ENode<F, C>, ClassId<C>>,
+        pub uf: EqUnionFind<C>,
+        pub node_classes: HashMap<ENode<F, C>, EClass<C>>,
     }
 
     pub fn assert_equiv<
-        F: fmt::Debug + Ord,
+        F: fmt::Debug + Eq,
         C,
         A: Into<EGraphParts<F, C>>,
         B: Into<EGraphParts<F, C>>,
     >(
         a: A,
         b: B,
-    ) -> Bijection<ClassId<C>, ClassId<C>> {
+    ) -> Bijection<EClass<C>, EClass<C>> {
         let EGraphParts {
             uf: a_uf,
             node_classes: a_node_classes,
@@ -277,9 +330,9 @@ mod test {
     }
 
     type Node = super::ENode<Symbol, Expr>;
-    type SlowGraph = super::reference::EGraph<Symbol, Expr>;
-    type CongrGraph = super::congr::EGraph<Symbol, Expr>;
-    type FastGraph<S> = super::fast::EGraph<Symbol, Expr, S>;
+    type SlowGraph = super::graph::reference::EGraph<Symbol, Expr>;
+    type CongrGraph = super::graph::congr::EGraph<Symbol, Expr>;
+    type FastGraph<S> = super::graph::fast::EGraph<Symbol, Expr, S>;
 
     type Parts = super::test_tools::EGraphParts<Symbol, Expr>;
 
@@ -297,7 +350,8 @@ mod test {
         let mut class_list = vec![];
 
         let root = tree.clone().fold(|sym, args| {
-            let node = Node::new(sym.into(), args.into());
+            let node = Node::new(graph.atomize(sym), args.into());
+
             let class = graph.add(node.clone()).unwrap();
 
             class_list.push(class);
@@ -331,7 +385,10 @@ mod test {
         let mut class_list = vec![];
 
         let root = tree.clone().fold(|sym, args| {
-            let node = Node::new(sym.into(), args.into());
+            let op = a.atomize(sym);
+            assert_eq!(op, b.atomize(sym));
+
+            let node = Node::new(op, args.into());
 
             let class = a.add(node.clone()).unwrap();
             assert_eq!(b.add(node.clone()).unwrap(), class);

@@ -6,6 +6,8 @@ use std::{
     ops::{self, Bound, Deref},
 };
 
+use derive_where::derive_where;
+
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Partition<T> {
     pub start: Option<T>,
@@ -165,15 +167,11 @@ impl<T> PartitionBounds<T> for Partition<T> {
     fn end(&self) -> Option<&T> { self.end.as_ref() }
 }
 
+#[derive_where(Default; V)]
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct PartitionMap<K, V> {
     unbounded_start: V,
     ranges_from: BTreeMap<K, V>,
-}
-
-// TODO: const Default?
-impl<K, V: Default> Default for PartitionMap<K, V> {
-    fn default() -> Self { Self::new(V::default()) }
 }
 
 impl<K: fmt::Debug, V: fmt::Debug> fmt::Debug for PartitionMap<K, V> {

@@ -4,6 +4,7 @@ use std::{
     hash::Hash,
 };
 
+use derive_where::derive_where;
 use hashbrown::HashSet;
 
 pub trait SetInsert<T> {
@@ -20,13 +21,9 @@ impl<T: Ord> SetInsert<T> for BTreeSet<T> {
     fn insert(&mut self, t: T) -> bool { BTreeSet::insert(self, t) }
 }
 
+#[derive_where(Default; )]
 #[derive(Debug)]
 pub struct ClosureBuilder<T>(VecDeque<T>);
-
-impl<T> Default for ClosureBuilder<T> {
-    #[inline]
-    fn default() -> Self { Self(VecDeque::new()) }
-}
 
 impl<T> ClosureBuilder<T> {
     #[inline]

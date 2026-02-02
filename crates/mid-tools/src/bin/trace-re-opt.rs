@@ -14,8 +14,9 @@ use clap::Parser;
 use mid_tools::{
     dfa::optimize,
     egraph::{
-        fast, reference,
+        graph::reference,
         trace::{dot, DotTracer},
+        EGraph,
     },
     re::kleene::{
         syntax::{pretty, scan_one},
@@ -65,8 +66,7 @@ fn main() {
             &mut t,
         );
     } else {
-        (dfa_opt, _, cm) =
-            optimize::run::<_, _, _, fast::EGraph<_, _>, _>(&dfa, fast::EGraph::new(), &mut t);
+        (dfa_opt, _, cm) = optimize::run::<_, _, _, EGraph<_, _>, _>(&dfa, EGraph::new(), &mut t);
     }
 
     t.flush();

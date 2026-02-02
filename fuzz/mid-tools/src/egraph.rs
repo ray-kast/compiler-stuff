@@ -64,9 +64,9 @@ impl Tree {
 }
 
 type Node = egraph::ENode<Symbol, Expr>;
-pub type SlowGraph = egraph::reference::EGraph<Symbol, Expr>;
-pub type CongrGraph = egraph::congr::EGraph<Symbol, Expr>;
-pub type FastGraph<S> = egraph::fast::EGraph<Symbol, Expr, S>;
+pub type SlowGraph = egraph::graph::reference::EGraph<Symbol, Expr>;
+pub type CongrGraph = egraph::graph::congr::EGraph<Symbol, Expr>;
+pub type FastGraph<S> = egraph::graph::fast::EGraph<Symbol, Expr, S>;
 
 type Parts = egraph::test_tools::EGraphParts<Symbol, Expr>;
 
@@ -123,7 +123,7 @@ impl Input {
         let mut r_classes = vec![];
 
         let root = tree.clone().fold(|sym, (l, r), args| {
-            let node = Node::new(sym.into(), args.into());
+            let node = Node::new(graph.atomize(sym), args.into());
             let class = graph.add(node.clone()).unwrap();
 
             l_classes.push((l, class));
@@ -183,7 +183,10 @@ impl Input {
         let mut r_classes = vec![];
 
         let root = tree.clone().fold(|sym, (l, r), args| {
-            let node = Node::new(sym.into(), args.into());
+            let op = a.atomize(sym);
+            assert_eq!(op, b.atomize(sym));
+
+            let node = Node::new(op, args.into());
 
             let class = a.add(node.clone()).unwrap();
             assert_eq!(b.add(node.clone()).unwrap(), class);

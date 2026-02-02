@@ -4,6 +4,8 @@ use std::{
     hash::Hash,
 };
 
+use derive_where::derive_where;
+
 use self::dfa_builder::DfaBuilder;
 use crate::{
     autom::Accept,
@@ -66,13 +68,9 @@ impl<'a, I, E> Iterator for Edges<'a, I, E> {
     }
 }
 
+#[derive_where(Default; )]
 #[derive(Debug)]
 pub struct Nfa<I, T = (), E = ()>(Vec<Node<I, T, E>>);
-
-impl<I, T: Default, E> Default for Nfa<I, T, E> {
-    #[inline]
-    fn default() -> Self { Self::new() }
-}
 
 impl<I, T, E> Nfa<I, T, E> {
     #[must_use]
